@@ -131,7 +131,9 @@ const loanEvents = workflow(
     codeNode("Prepare notification", "prepare-notification.js"),
     ifTrue("Should send?", "!$json.duplicate && $json.sendable"),
     respond("Ack duplicate/skip", 200, { ok: true, skipped: true }),
-    email("Send notification email"),
+    // Short retry: Convex waits for this response (60 s timeout) and retries
+    // the whole delivery itself if it fails.
+    email("Send notification email", { maxTries: 2, waitBetweenTries: 2000 }),
     codeNode("Mark notified", "mark-notified.js"),
     respond("Ack 200", 200, { ok: true }),
   ],
@@ -162,7 +164,11 @@ const overdue = workflow(
     codeNode("Sign overdue query", "sign-overdue-query.js"),
     signedPost("Fetch overdue loans"),
     codeNode("Split overdue loans", "split-overdue.js"),
-    email("Send reminder email", { onError: "continueRegularOutput" }),
+    // No node-level retry here: with continue-on-error, n8n re-runs the
+    // WHOLE node when the first output item has an error, which would
+    // re-send every reminder. A failed send is written back as
+    // reminder_failed and retried on the next run instead.
+    email("Send reminder email", { onError: "continueRegularOutput", retryOnFail: false }),
     codeNode("Collect result", "collect-result.js", "runOnceForEachItem"),
     codeNode("Sign write-back", "sign-write-back.js"),
     signedPost("Write back results"),

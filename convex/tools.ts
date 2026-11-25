@@ -1,7 +1,7 @@
 import { ConvexError, v } from "convex/values";
 import { mutation, query } from "./_generated/server";
 import { currentUser, forbidden, requireUser } from "./lib/auth";
-import { checkCategory, cleanText } from "./lib/validate";
+import { checkCategory, cleanText, todayUtc } from "./lib/validate";
 import { setLoanStatus } from "./loans";
 
 /** Public, unauthenticated catalog. Returns name + category only:
@@ -96,11 +96,17 @@ export const remove = mutation({
     if (!tool) throw new ConvexError("NOT_FOUND");
     if (tool.ownerId !== me._id && me.role !== "admin") forbidden();
 
-    // Pending requests for a deleted tool are rejected (and notified);
-    // approved/returned history stays, using the toolName snapshot.
+    // Pending requests and approved loans that have not started yet are
+    // declined (and notified). A loan already in progress stays approved:
+    // the borrower has the tool and still needs to return it. History is
+    // kept via the toolName snapshot.
+    const today = todayUtc();
     const loans = await ctx.db.query("loans").withIndex("by_tool", (q) => q.eq("toolId", toolId)).take(500);
     for (const loan of loans) {
-      if (loan.status === "pending") await setLoanStatus(ctx, loan, "rejected");
+      const futureApproved = loan.status === "approved" && loan.startDate > today;
+      if (loan.status === "pending" || futureApproved) {
+        await setLoanStatus(ctx, loan, "rejected", { listingDeleted: true });
+      }
     }
     await ctx.db.delete(toolId);
   },

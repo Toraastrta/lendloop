@@ -2,7 +2,7 @@ import { ConvexError, v, type Infer } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import { mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { currentUser, forbidden, requireAdmin, requireUser } from "./lib/auth";
-import { checkLoanDates, overlaps } from "./lib/validate";
+import { checkLoanDates, overlaps, todayUtc } from "./lib/validate";
 import { enqueueLoanEvent } from "./notifications";
 import { loanStatus } from "./schema";
 
@@ -16,8 +16,16 @@ const TRANSITIONS: Record<LoanStatus, LoanStatus[]> = {
   returned: [],
 };
 
-export async function setLoanStatus(ctx: MutationCtx, loan: Doc<"loans">, next: LoanStatus) {
-  if (!TRANSITIONS[loan.status].includes(next)) throw new ConvexError("INVALID_TRANSITION");
+export async function setLoanStatus(
+  ctx: MutationCtx,
+  loan: Doc<"loans">,
+  next: LoanStatus,
+  opts: { listingDeleted?: boolean } = {},
+) {
+  // Extra transition only used when a listing is deleted: an approved loan
+  // that has not started yet is cancelled (borrower is notified).
+  const cancelFuture = opts.listingDeleted && loan.status === "approved" && next === "rejected";
+  if (!cancelFuture && !TRANSITIONS[loan.status].includes(next)) throw new ConvexError("INVALID_TRANSITION");
   await ctx.db.patch(loan._id, { status: next, updatedAt: Date.now() });
   await enqueueLoanEvent(ctx, { ...loan, status: next }, `loan.${next}`);
 }
@@ -69,6 +77,9 @@ export const approve = mutation({
     const me = await requireUser(ctx);
     const loan = await loadLoan(ctx, loanId);
     if (loan.lenderId !== me._id) forbidden();
+    // A request whose start date has passed can only be declined; approving
+    // it would create a loan that is instantly "overdue".
+    if (loan.status === "pending" && loan.startDate < todayUtc()) throw new ConvexError("REQUEST_EXPIRED");
     const others = await ctx.db.query("loans").withIndex("by_tool", (q) => q.eq("toolId", loan.toolId)).take(500);
     if (others.some((l) => l._id !== loan._id && l.status === "approved" && overlaps(l.startDate, l.endDate, loan.startDate, loan.endDate))) {
       throw new ConvexError("DATES_UNAVAILABLE");
@@ -105,7 +116,10 @@ async function present(ctx: QueryCtx, loan: Doc<"loans">, viewer: "borrower" | "
     .order("desc")
     .take(5);
   const borrower = viewer !== "borrower" ? await ctx.db.get(loan.borrowerId) : null;
-  const lender = viewer !== "lender" ? await ctx.db.get(loan.lenderId) : null;
+  // The owner of a listing is revealed to a borrower only once the loan is
+  // approved, so requesting a tool can't be used to de-anonymise listings.
+  const revealLender = viewer === "admin" || (viewer === "borrower" && (loan.status === "approved" || loan.status === "returned"));
+  const lender = revealLender ? await ctx.db.get(loan.lenderId) : null;
   return {
     _id: loan._id,
     toolName: loan.toolName,

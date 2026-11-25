@@ -124,7 +124,7 @@
           "name": "LendLoop SMTP"
         }
       },
-      "retryOnFail": true,
+      "retryOnFail": false,
       "maxTries": 3,
       "waitBetweenTries": 5000,
       "onError": "continueRegularOutput"
@@ -140,7 +140,7 @@
       ],
       "parameters": {
         "mode": "runOnceForEachItem",
-        "jsCode": "// The email node continues on error, so every loan reaches this node with\n// either a send result or an `error`. Failed sends are reported, not lost.\nconst loan = $('Split overdue loans').item.json;\nconst err = $json.error;\nreturn {\n  json: err\n    ? { loanId: loan.loanId, status: 'failed', error: String(err.message || err).slice(0, 200) }\n    : { loanId: loan.loanId, status: 'sent' },\n};\n"
+        "jsCode": "// The email node continues on error, so every loan reaches this node with\n// either a send result or an `error`. Failed sends are reported, not lost.\nconst loan = $('Split overdue loans').item.json;\nconst err = $json.error;\nreturn {\n  json: err\n    ? { loanId: loan.loanId, status: 'failed', error: String(err.message || err).slice(0, 120) }\n    : { loanId: loan.loanId, status: 'sent' },\n};\n"
       }
     },
     {

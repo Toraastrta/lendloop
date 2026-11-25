@@ -3,7 +3,9 @@
 const e = $input.first().json;
 const wf = (e.workflow && e.workflow.name) || 'unknown workflow';
 const ex = e.execution || {};
-const msg = (ex.error && ex.error.message) || (e.trigger && e.trigger.error && e.trigger.error.message) || 'unknown error';
+const rawMsg = (ex.error && ex.error.message) || (e.trigger && e.trigger.error && e.trigger.error.message) || 'unknown error';
+// SMTP errors often quote the recipient address; redact anything email-like.
+const msg = String(rawMsg).replace(/[^\s<>@"']+@[^\s<>@"']+/g, '[redacted email]').slice(0, 500);
 return [{
   json: {
     subject: `[LendLoop automation] ${wf} failed`,

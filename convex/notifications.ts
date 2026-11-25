@@ -26,7 +26,7 @@ export type LoanEventPayload = {
   type: string;
   occurredAt: string;
   loan: { id: string; toolName: string; startDate: string; endDate: string; status: string };
-  recipient: { role: "lender" | "borrower"; firstName: string; email: string | null };
+  recipient: { role: "lender" | "borrower"; firstName: string; email: string };
 };
 
 export async function enqueueLoanEvent(ctx: MutationCtx, loan: Doc<"loans">, type: string) {
@@ -38,6 +38,12 @@ export async function enqueueLoanEvent(ctx: MutationCtx, loan: Doc<"loans">, typ
 
   const recipientRole = type === "loan.requested" ? "lender" : "borrower";
   const recipient = await ctx.db.get(recipientRole === "lender" ? loan.lenderId : loan.borrowerId);
+  if (!recipient?.email) {
+    // Nothing to deliver to. Record it instead of letting n8n "succeed"
+    // with a skipped send that would look like "Notification sent".
+    await addEvent(ctx, loan._id, "notification_failed", `notify-noemail:${eventId}`, "recipient has no email on file");
+    return;
+  }
   const payload: LoanEventPayload = {
     eventId,
     type,
@@ -49,7 +55,7 @@ export async function enqueueLoanEvent(ctx: MutationCtx, loan: Doc<"loans">, typ
       endDate: loan.endDate,
       status: loan.status,
     },
-    recipient: { role: recipientRole, firstName: recipient?.name ?? "Neighbor", email: recipient?.email ?? null },
+    recipient: { role: recipientRole, firstName: recipient.name, email: recipient.email },
   };
   const outboxId = await ctx.db.insert("outbox", {
     eventId,
@@ -94,6 +100,28 @@ export const recordAttempt = internalMutation({
   },
 });
 
+/** Convex runs scheduled actions at most once. If `deliver` dies before
+ *  recording its attempt (timeout, restart), the row would stay pending
+ *  forever. This cron-driven sweep re-schedules such rows. The threshold is
+ *  far above the longest backoff (4 min) plus the fetch timeout. */
+export const STUCK_AFTER_MS = 15 * 60_000;
+export const requeueStuck = internalMutation({
+  args: {},
+  handler: async (ctx) => {
+    const cutoff = Date.now() - STUCK_AFTER_MS;
+    const pending = await ctx.db.query("outbox").withIndex("by_status", (q) => q.eq("status", "pending")).take(200);
+    let requeued = 0;
+    for (const row of pending) {
+      if (row.updatedAt >= cutoff) continue;
+      await ctx.db.patch(row._id, { updatedAt: Date.now(), lastError: row.lastError ?? "requeued: delivery did not report back" });
+      await ctx.scheduler.runAfter(0, internal.notifications.deliver, { outboxId: row._id });
+      requeued++;
+    }
+    if (requeued) console.warn(`[outbox] requeued ${requeued} stuck deliveries`);
+    return requeued;
+  },
+});
+
 export const deliver = internalAction({
   args: { outboxId: v.id("outbox") },
   handler: async (ctx, { outboxId }) => {
@@ -124,7 +152,9 @@ export const deliver = internalAction({
           "x-lendloop-event-id": row.eventId,
         },
         body: row.payload,
-        signal: AbortSignal.timeout(10_000),
+        // n8n answers only after the email is handed to SMTP (1 retry,
+        // 2 s apart), so allow well over that before treating it as failed.
+        signal: AbortSignal.timeout(60_000),
       });
       ok = res.ok;
       if (!ok) error = `HTTP ${res.status}`;

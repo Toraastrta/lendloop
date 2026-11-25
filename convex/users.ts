@@ -9,7 +9,8 @@ export const store = mutation({
   handler: async (ctx) => {
     const identity = await ctx.auth.getUserIdentity();
     if (!identity) throw new ConvexError("UNAUTHENTICATED");
-    const name = (identity.givenName ?? identity.name ?? "Neighbor").slice(0, 60);
+    // First name only: it is shown to counterparties and used in emails.
+    const name = (identity.givenName ?? identity.name?.trim().split(/\s+/)[0] ?? "Neighbor").slice(0, 60) || "Neighbor";
     const email = identity.email;
     const existing = await ctx.db
       .query("users")

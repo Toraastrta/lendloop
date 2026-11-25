@@ -3,7 +3,8 @@ import { internal } from "./_generated/api";
 import { httpAction } from "./_generated/server";
 import { SIGNATURE_HEADER, TIMESTAMP_HEADER, verify, type Purpose } from "./lib/hmac";
 
-const MAX_BODY_BYTES = 64 * 1024;
+// 500 results x ~200 bytes each fits comfortably.
+const MAX_BODY_BYTES = 256 * 1024;
 
 function json(status: number, body: unknown) {
   return new Response(JSON.stringify(body), {
@@ -18,7 +19,7 @@ async function authenticate(req: Request, purpose: Purpose): Promise<string | Re
   const declared = Number(req.headers.get("content-length") ?? "0");
   if (declared > MAX_BODY_BYTES) return json(413, { error: "too_large" });
   const body = await req.text();
-  if (body.length > MAX_BODY_BYTES) return json(413, { error: "too_large" });
+  if (new TextEncoder().encode(body).length > MAX_BODY_BYTES) return json(413, { error: "too_large" });
 
   const result = await verify({
     secret: process.env.N8N_TO_CONVEX_SECRET,

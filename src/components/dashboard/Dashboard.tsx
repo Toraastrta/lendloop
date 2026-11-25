@@ -3,6 +3,7 @@
 import { useConvexAuth, useMutation, useQuery } from "convex/react";
 import { useEffect, useState } from "react";
 import { api } from "../../../convex/_generated/api";
+import { errorMessage } from "@/lib/format";
 import { AdminPanel } from "./AdminPanel";
 import { BrowseTools } from "./BrowseTools";
 import { IncomingRequests, MyRequests } from "./LoanLists";
@@ -21,15 +22,28 @@ export function Dashboard() {
   const { isAuthenticated, isLoading } = useConvexAuth();
   const store = useMutation(api.users.store);
   const [ready, setReady] = useState(false);
+  const [storeError, setStoreError] = useState<string | null>(null);
   const [tab, setTab] = useState<TabId>("browse");
   const me = useQuery(api.users.me, ready ? {} : "skip");
 
   // Create/refresh our user row from the verified JWT after sign-in.
   useEffect(() => {
     if (!isAuthenticated) return;
-    store({}).then(() => setReady(true)).catch(() => setReady(false));
+    store({})
+      .then(() => setReady(true))
+      .catch((e) => setStoreError(errorMessage(e)));
   }, [isAuthenticated, store]);
 
+  if (storeError) {
+    return (
+      <p className="text-red-700">
+        Couldn&apos;t load your account: {storeError}{" "}
+        <button type="button" className="underline" onClick={() => location.reload()}>
+          Try again
+        </button>
+      </p>
+    );
+  }
   if (isLoading || (isAuthenticated && !me)) return <p className="text-stone-500">Loading…</p>;
   if (!isAuthenticated) return <p className="text-stone-500">Please sign in to use the dashboard.</p>;
   if (!me) return null;

@@ -9,6 +9,7 @@
  */
 
 import type * as automation from "../automation.js";
+import type * as crons from "../crons.js";
 import type * as dev from "../dev.js";
 import type * as http from "../http.js";
 import type * as lib_auth from "../lib/auth.js";
@@ -27,6 +28,7 @@ import type {
 
 declare const fullApi: ApiFromModules<{
   automation: typeof automation;
+  crons: typeof crons;
   dev: typeof dev;
   http: typeof http;
   "lib/auth": typeof lib_auth;

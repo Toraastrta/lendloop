@@ -24,10 +24,11 @@ I want to be precise about what I actually ran, because some parts need accounts
 | Authorization in Convex functions | 11 `convex-test` tests (`convex/permissions.test.ts`) | Passing |
 | HMAC signing/verification | 9 unit tests (`convex/lib/hmac.test.ts`), including a cross-check against Node's `createHmac` (the algorithm the n8n Code nodes use) | Passing |
 | Duplicate prevention / idempotent write-back / retries / dead letter | 8 `convex-test` tests (`convex/idempotency.test.ts`) | Passing |
+| Fixes from an independent code review | 6 regression tests (`convex/review-fixes.test.ts`), see [Review follow-up](#review-follow-up) | Passing |
 | Convex → n8n notification, end to end | Local Convex backend + n8n + Mailpit in Docker: a real loan request produced a signed webhook, n8n verified it and Mailpit received the email | Done manually |
 | n8n rejects unsigned, tampered and stale webhooks; drops a replayed event | `curl`/Node requests against the running n8n: 401, 401, 401, and `{"skipped":true}` with no second email | Done manually |
 | Daily overdue workflow, end to end | Ran the workflow (manual trigger via `n8n execute`): fetched overdue loans from Convex, emailed the borrower, wrote `reminder_sent` back; a second run sent nothing | Done manually |
-| Failure paths | n8n stopped → Convex recorded the error and the scheduled retry delivered it once n8n was back. Mailpit stopped → reminder recorded as `reminder_failed`, execution marked failed; next run sent it. Malformed signed payload → error workflow emailed ops | Done manually |
+| Failure paths | n8n stopped → Convex recorded the error and the scheduled retry delivered it once n8n was back. Mailpit stopped → reminder recorded as `reminder_failed`, execution marked failed, the email node ran exactly once (no re-send); next run sent it. Malformed signed payload → error workflow emailed ops | Done manually |
 | `next build`, `tsc`, `eslint` | Run locally | Passing |
 | **The web UI with a real sign-in** | Needs a Clerk instance (publishable + secret key and a `convex` JWT template). I did not create one, so the pages were **not** rendered with a signed-in user. Without keys the app stops with Clerk's "keys are missing" error, as expected | **Not verified** |
 | The 08:00 UTC schedule firing on its own, and the error workflow for a *scheduled* run | Only the manual/CLI run was exercised (n8n does not run error workflows for manual runs). The error workflow was verified on a webhook (production) execution | **Not verified** |
@@ -62,7 +63,7 @@ Code map:
 | `convex/schema.ts` | Tables: `users`, `tools`, `loans`, `automationEvents`, `outbox` |
 | `convex/lib/auth.ts` | `requireUser` / `requireAdmin`: the only place identity and role are resolved |
 | `convex/tools.ts`, `convex/loans.ts`, `convex/users.ts` | Public and member queries, mutations with ownership checks, state machine for loans |
-| `convex/notifications.ts` | Outbox, signed delivery to n8n, retries, dead letter, admin retry |
+| `convex/notifications.ts`, `convex/crons.ts` | Outbox, signed delivery to n8n, retries, dead letter, admin retry, sweep for stuck deliveries |
 | `convex/http.ts`, `convex/automation.ts` | Signed HTTP endpoints for n8n, overdue query, idempotent write-back |
 | `convex/lib/hmac.ts` | Signing scheme shared by both directions |
 | `convex/dev.ts` | Local-only helper to make a loan overdue (disabled unless `LENDLOOP_ALLOW_DEV_SEED=true`) |
@@ -180,7 +181,7 @@ All checks run inside Convex functions (`convex/lib/auth.ts`). The UI hides butt
 | Mark a user Trusted Lender, see failed notifications, retry them | Admin |
 | Become admin | Nobody, from a client. Only `users:setRole`, an internal function you run with deploy access |
 
-Other server-side rules: name/email for a user row come from the verified JWT, never from arguments; new users are always `user`; loan status follows a fixed state machine (`pending → approved|rejected`, `approved → returned`); date ranges are validated; overlapping approved loans are refused.
+Other server-side rules: name/email for a user row come from the verified JWT, never from arguments (first name only); new users are always `user`; loan status follows a fixed state machine (`pending → approved|rejected`, `approved → returned`); date ranges are validated; overlapping approved loans are refused; a request whose start date has passed can only be declined; deleting a listing declines its pending requests and approved loans that haven't started (an in-progress loan stays, since the borrower still has the tool).
 
 ## Integration security
 
@@ -196,8 +197,8 @@ X-LendLoop-Signature: v1=hex(HMAC-SHA256(secret, "v1:<purpose>:<timestamp>:<raw 
 - **Purpose binding.** `purpose` (`loan-event`, `overdue-query`, `reminder-results`) is part of the signed string, so a captured request for one endpoint can't be replayed against another.
 - **Constant-time comparison.** Convex uses `crypto.subtle.verify` (constant-time by design); n8n uses `crypto.timingSafeEqual`. Signatures are never compared with `===`.
 - **Fail closed.** A missing secret rejects everything (Convex returns 503, n8n 401) instead of skipping the check.
-- **One secret per direction.** A leak of the n8n-side secret doesn't let someone forge events to n8n and vice versa.
-- **Small surface.** Convex HTTP endpoints are POST-only, cap the body at 64 KB, validate the shape, and return a bare `unauthorized` (the reason is only logged).
+- **One secret per direction.** This separates the two trust paths and allows rotating them independently. It is limited isolation in this setup: both secrets live in both environments, so a compromise of either host exposes both.
+- **Small surface.** Convex HTTP endpoints are POST-only, cap the body at 256 KB, validate the shape, and return a bare `unauthorized` (the reason is only logged).
 
 **Where secrets live.** Convex: deployment environment variables. n8n: container environment (`n8n/.env`, git-ignored, created with `openssl rand`) and n8n's encrypted credential store for SMTP. The exported workflow JSON contains neither: Code nodes read `$env`, the email nodes reference the credential by id and name. The committed workflow JSON, a fresh `n8n export:workflow --all` from the running instance, and the CLI output of two workflow runs were searched for the secret values: no matches.
 
@@ -205,13 +206,17 @@ Trade-off: Code nodes reading `$env` needs `N8N_BLOCK_ENV_ACCESS_IN_NODE=false`,
 
 ## Reliability: retries, idempotency, visible failures
 
-**Convex → n8n.** A loan change and its `outbox` row are written in the same mutation, and the delivery action is scheduled only if that mutation commits, so there is no "saved but never notified" gap. Delivery retries with exponential backoff (30 s, 1, 2, 4 min; 5 attempts). After the last attempt the row becomes `failed`, a `notification_failed` event appears in the loan's history, and admins see it under *Admin → Failed notifications* with a Retry button. Delivery is at-least-once; n8n deduplicates on `eventId` (`<loanId>:<type>`, unique because status only moves forward), and records the id only after the email was accepted, so a failed send is retried rather than lost.
+**Convex → n8n.** A loan change and its `outbox` row are written in the same mutation, and the delivery action is scheduled only if that mutation commits, so there is no "saved but never notified" gap. Delivery retries with exponential backoff (30 s, 1, 2, 4 min; 5 attempts; 60 s request timeout, since n8n answers only after the email is handed to SMTP). Convex runs scheduled actions at most once, so a cron sweep re-queues any row still `pending` 15 minutes after its last update (an action that died before reporting). A recipient with no email on file is recorded as `notification_failed` instead of being sent. After the last attempt the row becomes `failed`, a `notification_failed` event appears in the loan's history, and admins see it under *Admin → Failed notifications* with a Retry button. Delivery is at-least-once; n8n deduplicates on `eventId` (`<loanId>:<type>`, unique because status only moves forward), and records the id only after the email was accepted, so a failed send is retried rather than lost.
 
 **n8n → Convex.** Both HTTP Request nodes retry 3 times. The overdue query only returns loans without a `reminder_sent` event for today, and the write-back stores each result under `reminder:<loanId>:<runDate>`, checked before insert. So re-running the workflow, or retrying the write-back after a timeout, creates no duplicate reminder emails and no duplicate history rows (`{recorded:0, duplicates:1}` on a retry). A failed send is written as `reminder_failed`, which does *not* suppress the next attempt.
 
-**Nothing fails silently.** Email nodes retry 3 times. The reminder email node continues on error so one bad address doesn't block the others; every outcome is written back, and the execution is then marked failed if any reminder failed. Both workflows point to *LendLoop - Error handler*, which emails `LENDLOOP_OPS_EMAIL` with workflow, node, error and execution link, and no payload data.
+**Nothing fails silently.** The notification email node retries once (2 s). The reminder email node has *no* node-level retry on purpose: it continues on error so one bad address doesn't block the others, and n8n 2.49 re-runs the whole node (all items) when the first output item carries an error, which would re-send every reminder. A failed reminder is written back as `reminder_failed` and retried on the next run; the execution is then marked failed. Both workflows point to *LendLoop - Error handler*, which emails `LENDLOOP_OPS_EMAIL` with workflow, node, error and execution link, and no payload data.
 
-Remaining gap, stated honestly: if the reminder email is sent but every write-back retry fails, the next run sends it again. That is at-least-once delivery; the error workflow alerts on it.
+Remaining gaps, stated honestly:
+- If a reminder is sent but every write-back retry fails, the next run sends it again (at-least-once; the error workflow alerts).
+- Two overlapping runs of the daily workflow (e.g. a manual run during the 08:00 run) both fetch the same list before either writes back, so reminders can go out twice. Sequential re-runs are safe.
+- n8n's duplicate-event check lives in workflow static data, which is a read-then-write per execution: two concurrent executions for the same event can both send, and concurrent executions can overwrite each other's entries. Convex only re-sends after a failed or timed-out attempt, so this needs slow SMTP plus a retry to happen.
+- The overdue query looks at the 500 oldest overdue loans; borrowers without an email are counted (`skippedNoEmail`) but the workflow doesn't alert on that count yet.
 
 **Automation history (bonus).** Each loan in *My requests*, *Incoming requests* and *Admin* shows its latest automation event, e.g. "Reminder sent 2 days ago" or "Notification sent 5 minutes ago".
 
@@ -221,14 +226,15 @@ Remaining gap, stated honestly: if the reminder email is sent but every write-ba
 - **Signed-in catalog:** adds condition, description and a Trusted Lender badge, but still not who owns the tool. The other party's first name only appears once you are part of a loan.
 - **Users table:** first name and email from Clerk, role, Trusted Lender flag. No phone, address or full profile. Email is never returned to other users; it is only read server-side to address emails.
 - **Webhook payload to n8n:** event id and type, tool name, dates, status, and *only the recipient* (role, first name, email). The other party's identity, user ids and the tool description are not sent; a test checks the borrower's email is absent from a lender notification.
-- **Overdue endpoint:** loan id, tool name, end date, days overdue, borrower first name and email. Nothing else.
-- **n8n execution data:** successful executions are not stored (`saveDataSuccessExecution: none`) because they contain email addresses; failed ones are kept for debugging. Alert emails contain no payload.
+- **Overdue endpoint:** loan id, tool name, end date, days overdue, borrower first name and email. Nothing else. A captured signed request could be replayed within the 5-minute window to read this list again; production should add a nonce (see below).
+- **n8n execution data:** successful executions are not stored (`saveDataSuccessExecution: none`) because they contain email addresses; failed ones are kept for debugging. Alert emails contain no payload, and email-like strings in the error message are redacted (SMTP errors often quote the recipient).
+- **Who owns a tool:** a borrower sees the lender's name only once the request is approved, so filing requests can't be used to de-anonymize listings.
 - **History:** the loan keeps a snapshot of the tool name so history survives a deleted listing, without keeping the listing.
 
 ## Tests
 
 ```bash
-npm test          # 28 tests, Vitest + convex-test (edge-runtime)
+npm test          # 34 tests, Vitest + convex-test (edge-runtime)
 npm run typecheck
 npm run lint
 ```
@@ -237,19 +243,30 @@ npm run lint
 - `convex/lib/hmac.test.ts`: valid; tampered body; wrong secret; other purpose; stale/future timestamps at the boundary; timestamp edited after signing; missing secret; malformed headers; same output as Node `createHmac`.
 - `convex/idempotency.test.ts`: duplicate pending request; overlapping approvals; write-back retried through the real signed HTTP endpoint (one row); reminded loans not re-listed, failed ones re-listed; unsigned / stale / wrong-purpose requests rejected and write nothing; 503 when the secret is unset; outbound payload is signed and minimal and recorded once; retry → dead letter → admin retry.
 
+- `convex/review-fixes.test.ts`: expired request can't be approved; deleting a listing cancels future approved loans; no-email recipient recorded as failed, nothing sent; stuck outbox row re-queued; lender name hidden until approval; first name only.
+
 I also checked the tests can fail: removing the lender check in `loans.approve` makes the authorization test fail.
 
 ## What I would change for production
 
 - **Secrets:** move n8n secrets out of container env into n8n's external secrets (Vault / AWS Secrets Manager) or a dedicated credential type, and turn `N8N_BLOCK_ENV_ACCESS_IN_NODE` back on. Rotate secrets with a short overlap window (accept two keys during rotation).
 - **n8n hosting:** Postgres instead of SQLite, queue mode with workers, TLS in front, SSO, external task runners; restrict the webhook path (IP allowlist or a private network between Convex and n8n).
-- **Replay:** store seen event ids in a shared store (Redis/DB) instead of workflow static data, which is per-instance.
+- **Replay:** add a nonce (stored with a TTL) to n8n → Convex requests, and keep seen event ids in a shared store with an atomic insert (Redis `SET NX` / a unique DB key) instead of workflow static data.
+- **Concurrency of the daily run:** take a lease in Convex (`claim` the run date) so overlapping runs can't both send.
 - **Email:** a real provider (SES/Postmark) with bounce handling, an unsubscribe/preferences setting, and a sending identity with SPF/DKIM.
 - **Reminders:** paginate the overdue query instead of `take(500)`, and send the write-back per loan right after each email to shrink the at-least-once window.
 - **Auth:** set the admin role from Clerk organization roles or a signed claim with an audit trail, rather than a CLI command; add rate limits on request creation.
 - **Observability:** structured logs from Convex and n8n into one place (e.g. Datadog/Sentry), an alert on the count of `failed` outbox rows, and a dashboard of reminder outcomes.
 - **Retention:** expire `automationEvents` and `outbox` rows after a set period; define what is deleted when a user deletes their account (Clerk webhook → Convex).
-- **UI:** server-rendered public page with caching, pagination, and edit-listing UI (the mutation exists, the form doesn't).
+- **UI:** server-rendered public page with caching, pagination, edit-listing UI (the mutation exists, the form doesn't), dates in the user's time zone (everything is UTC today, so "today" is off by a day in the evening west of UTC), busy states on approve/decline, and a way for borrowers to cancel a pending request.
+
+## Review follow-up
+
+After building, the code was reviewed by a separate agent with no prior context. Each finding was checked against the code (and, for the n8n retry behavior, against the n8n 2.49.5 engine source) before acting on it.
+
+Fixed: approving a request after its dates had passed; no-email notifications shown as "sent"; outbox rows that could stay `pending` forever; webhook timeout shorter than n8n's handling time; reminder node retry that would re-send every reminder; write-back body cap too small for 500 results; deleted listings leaving future approved loans active; dashboard stuck on "Loading…" if account setup failed; lender identity visible on pending requests; full name stored when `given_name` is absent; email addresses in alert messages; byte-accurate body size check.
+
+Documented instead of fixed (see "Remaining gaps" and "What I would change for production"): replay of the overdue query within the window, overlapping daily runs, static-data dedup races, the 500-loan cap, `skippedNoEmail` not alerted, limited isolation of the two secrets, UTC dates in the UI.
 
 ## Note on tooling
 

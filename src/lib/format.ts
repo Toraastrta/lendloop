@@ -7,6 +7,7 @@ const MESSAGES: Record<string, string> = {
   ALREADY_REQUESTED: "You already have a pending request for this tool.",
   DATES_UNAVAILABLE: "The tool is already lent out for some of those dates.",
   CANNOT_BORROW_OWN_TOOL: "You can't borrow your own tool.",
+  REQUEST_EXPIRED: "This request's start date has passed; it can only be declined.",
   INVALID_TRANSITION: "That action isn't available for this request anymore.",
   END_BEFORE_START: "The end date must be on or after the start date.",
   START_IN_PAST: "The start date can't be in the past.",

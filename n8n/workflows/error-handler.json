@@ -25,7 +25,7 @@
       ],
       "parameters": {
         "mode": "runOnceForAllItems",
-        "jsCode": "// Alert content only: workflow, node and error message. No payload data,\n// so no personal data is copied into the alert email.\nconst e = $input.first().json;\nconst wf = (e.workflow && e.workflow.name) || 'unknown workflow';\nconst ex = e.execution || {};\nconst msg = (ex.error && ex.error.message) || (e.trigger && e.trigger.error && e.trigger.error.message) || 'unknown error';\nreturn [{\n  json: {\n    subject: `[LendLoop automation] ${wf} failed`,\n    text: `Workflow: ${wf}\\nFailed node: ${ex.lastNodeExecuted || 'n/a'}\\nError: ${msg}\\nExecution: ${ex.url || ex.id || 'n/a'}\\nMode: ${ex.mode || 'n/a'}`,\n  },\n}];\n"
+        "jsCode": "// Alert content only: workflow, node and error message. No payload data,\n// so no personal data is copied into the alert email.\nconst e = $input.first().json;\nconst wf = (e.workflow && e.workflow.name) || 'unknown workflow';\nconst ex = e.execution || {};\nconst rawMsg = (ex.error && ex.error.message) || (e.trigger && e.trigger.error && e.trigger.error.message) || 'unknown error';\n// SMTP errors often quote the recipient address; redact anything email-like.\nconst msg = String(rawMsg).replace(/[^\\s<>@\"']+@[^\\s<>@\"']+/g, '[redacted email]').slice(0, 500);\nreturn [{\n  json: {\n    subject: `[LendLoop automation] ${wf} failed`,\n    text: `Workflow: ${wf}\\nFailed node: ${ex.lastNodeExecuted || 'n/a'}\\nError: ${msg}\\nExecution: ${ex.url || ex.id || 'n/a'}\\nMode: ${ex.mode || 'n/a'}`,\n  },\n}];\n"
       }
     },
     {
