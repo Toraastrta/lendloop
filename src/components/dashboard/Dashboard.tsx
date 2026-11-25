@@ -8,7 +8,7 @@ import { AdminPanel } from "./AdminPanel";
 import { BrowseTools } from "./BrowseTools";
 import { IncomingRequests, MyRequests } from "./LoanLists";
 import { Modal } from "../Modal";
-import { MyListings, NewToolForm } from "./MyListings";
+import { MyListings, ToolForm } from "./MyListings";
 
 const TABS = [
   { id: "browse", label: "Browse" },
@@ -70,8 +70,8 @@ export function Dashboard() {
           <span aria-hidden>+</span> List a tool
         </button>
       </div>
-      <Modal open={adding} onClose={() => setAdding(false)} labelledBy="new-tool-title">
-        <NewToolForm
+      <Modal open={adding} onClose={() => setAdding(false)} labelledBy="tool-form-title">
+        <ToolForm
           onCancel={() => setAdding(false)}
           onDone={() => {
             setAdding(false);

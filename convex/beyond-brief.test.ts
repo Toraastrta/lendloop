@@ -165,3 +165,18 @@ describe("detail history says which notification each line is", () => {
     ]);
   });
 });
+
+describe("editing a listing", () => {
+  it("the owner can edit; existing loans keep the name they were requested under; input is validated", async () => {
+    const { t, alice, bob, toolId } = await setup();
+    const loanId = await bob.mutation(api.loans.request, { toolId, startDate: iso(START + DAY), endDate: iso(START + 2 * DAY) });
+
+    await alice.mutation(api.tools.update, { toolId, name: "  Cordless drill  ", category: "Power tools", condition: "Like new", description: "18V, two batteries" });
+    const tool = await t.run((ctx) => ctx.db.get(toolId));
+    expect(tool).toMatchObject({ name: "Cordless drill", condition: "Like new", description: "18V, two batteries" });
+    expect((await t.run((ctx) => ctx.db.get(loanId)))!.toolName).toBe("Drill");
+
+    await expect(alice.mutation(api.tools.update, { toolId, name: "", category: "Power tools", condition: "OK", description: "" })).rejects.toThrow(/INVALID_NAME/);
+    await expect(alice.mutation(api.tools.update, { toolId, name: "Drill", category: "Weapons", condition: "OK", description: "" })).rejects.toThrow(/INVALID_CATEGORY/);
+  });
+});

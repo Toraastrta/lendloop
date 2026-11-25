@@ -27,7 +27,7 @@ I want to be precise about what I actually ran.
 | Duplicate prevention / idempotent write-back / retries / dead letter | 8 `convex-test` tests (`convex/idempotency.test.ts`) | Passing |
 | Fixes from an independent code review | 6 regression tests (`convex/review-fixes.test.ts`), see [Review follow-up](#review-follow-up) | Passing |
 | Listing photos: metadata stripped and checked | 9 tests (`convex/photos.test.ts`). In the browser: a JPEG carrying GPS coordinates and an orientation tag was listed through the real form; the stored file has no EXIF/APP1 segment and no GPS data, and is rotated per the tag (400×300 → 300×400). The same file sent straight to the API, skipping the browser, was refused with `PHOTO_HAS_METADATA` and deleted | Passing / done manually |
-| Problems found by using the app (beyond the brief) | 8 tests (`convex/beyond-brief.test.ts`) plus the browser and Mailpit checks in [Beyond the brief](#beyond-the-brief-problems-found-by-using-it) | Passing / done manually |
+| Problems found by using the app (beyond the brief) | 9 tests (`convex/beyond-brief.test.ts`) plus the browser and Mailpit checks in [Beyond the brief](#beyond-the-brief-problems-found-by-using-it) | Passing / done manually |
 | Convex → n8n notification, end to end | Local Convex backend + n8n + Mailpit in Docker: a real loan request produced a signed webhook, n8n verified it and Mailpit received the email | Done manually |
 | n8n rejects unsigned, tampered and stale webhooks; drops a replayed event | `curl`/Node requests against the running n8n: 401, 401, 401, and `{"skipped":true}` with no second email | Done manually |
 | Daily overdue workflow, end to end | Ran the workflow (manual trigger via `n8n execute`): fetched overdue loans from Convex, emailed the borrower, wrote `reminder_sent` back; a second run sent nothing | Done manually |
@@ -250,7 +250,7 @@ Remaining gaps, stated honestly:
 ## Tests
 
 ```bash
-npm test          # 51 tests, Vitest + convex-test (edge-runtime)
+npm test          # 52 tests, Vitest + convex-test (edge-runtime)
 npm run typecheck
 npm run lint
 ```
@@ -274,6 +274,7 @@ Driving the app end to end (two users, real emails in Mailpit) turned up problem
 | Approving one request left overlapping pending requests "pending" forever: they could never be approved, and their borrowers were never told | Approving declines overlapping pending requests with reason `dates_taken` | Test (fails without the fix); in the browser: approving Bob declined Alice's overlapping request, Alice got "lent to someone else for overlapping dates" |
 | When a listing was deleted, the borrower's email just said "declined" | The decline carries `reason: "listing_removed"`; the email says the listing was removed and the booking is cancelled | Test; email checked in Mailpit |
 | A user without an email address got "Notification failed" in the history but was never told why | Dashboard banner: no email, so no notifications; how to add one. `users.me` returns `hasEmail`, not the address | Test only (my test account has an email) |
+| *My listings* only offered Delete: the `tools.update` mutation existed but had no form, so fixing a typo meant deleting the listing (and declining its requests) | *Edit* opens the listing form pre-filled; photo can be changed or removed there. Existing requests keep the tool name they were made under, so a borrower always sees what they asked for | Test (owner edits, input validated, loan name unchanged; the stranger case was already covered); in the browser: edited the condition and the list updated |
 | Nothing stopped a double click on Approve/Decline from sending the mutation twice; the second would fail with "That action isn't available" (found by reading the code, not observed) | Buttons are disabled while an action is in flight | Code review and type check; not observed visually (the mutation is too fast to catch) |
 
 **Loan detail dialog.** Clicking a loan in *My requests*, *Incoming requests* or *Admin* opens a dialog (native `<dialog>`: Esc and backdrop close it, focus moves in and back) with dates, length and where today falls ("starts in 25 days", "overdue by 2 days"), both parties as far as the viewer may see them, the tool's category, condition and description (or "listing removed"), the full automation history with what each notification was and who it went to, and the same action buttons. The data comes from a separate `loans.detail` query fetched only while the dialog is open, with the same visibility rules as the lists. Automation error text is not returned, since SMTP errors can quote addresses. Building it surfaced two more issues, both fixed: the history showed identical "Notification sent" lines with no way to tell them apart, and a request starting today was labelled "start date has passed". Checked with tests and in the browser through the DOM (the in-app browser's screenshots don't capture the top layer that `showModal()` uses, so I read the rendered dialog, focus and open state instead of looking at a picture).
@@ -292,7 +293,7 @@ The decline reason is an optional field in the webhook payload (no personal data
 - **Observability:** structured logs from Convex and n8n into one place (e.g. Datadog/Sentry), an alert on the count of `failed` outbox rows, and a dashboard of reminder outcomes.
 - **Photos:** Convex storage URLs are unguessable but not access-checked, so a leaked URL works for anyone; serve photos through an auth-checked HTTP action or short-lived signed URLs. Re-encode on the server (e.g. `sharp` in a Node action) instead of only refusing, so non-browser clients can upload too; add content moderation and a per-user upload rate limit.
 - **Retention:** expire `automationEvents` and `outbox` rows after a set period; define what is deleted when a user deletes their account (Clerk webhook → Convex).
-- **UI:** server-rendered public page with caching, pagination, edit-listing UI (the mutation exists, the form doesn't), dates in the user's time zone (everything is UTC today, so "today" is off by a day in the evening west of UTC), and expiring pending requests whose start date has passed (today the lender declines or the borrower withdraws them).
+- **UI:** server-rendered public page with caching, pagination, dates in the user's time zone (everything is UTC today, so "today" is off by a day in the evening west of UTC), and expiring pending requests whose start date has passed (today the lender declines or the borrower withdraws them).
 
 ## Review follow-up
 
