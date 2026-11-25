@@ -7,7 +7,8 @@ import type { ReactNode } from "react";
 
 const convex = new ConvexReactClient(process.env.NEXT_PUBLIC_CONVEX_URL!);
 
-// Clerk issues a JWT from the "convex" template; Convex verifies it
+// With the Clerk Convex integration the session token has aud "convex";
+// ConvexProviderWithClerk sends it and Convex verifies it
 // against CLERK_JWT_ISSUER_DOMAIN (convex/auth.config.ts).
 export function ConvexClientProvider({ children }: { children: ReactNode }) {
   return (

@@ -1,4 +1,4 @@
-// Convex validates the Clerk-issued JWT (template "convex") against this
+// Convex validates the Clerk session token (aud "convex") against this
 // issuer. CLERK_JWT_ISSUER_DOMAIN is set with `npx convex env set`.
 const authConfig = {
   providers: [

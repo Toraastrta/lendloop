@@ -30,7 +30,7 @@ I want to be precise about what I actually ran, because some parts need accounts
 | Daily overdue workflow, end to end | Ran the workflow (manual trigger via `n8n execute`): fetched overdue loans from Convex, emailed the borrower, wrote `reminder_sent` back; a second run sent nothing | Done manually |
 | Failure paths | n8n stopped → Convex recorded the error and the scheduled retry delivered it once n8n was back. Mailpit stopped → reminder recorded as `reminder_failed`, execution marked failed, the email node ran exactly once (no re-send); next run sent it. Malformed signed payload → error workflow emailed ops | Done manually |
 | `next build`, `tsc`, `eslint` | Run locally | Passing |
-| **The web UI with a real sign-in** | Needs a Clerk instance (publishable + secret key and a `convex` JWT template). I did not create one, so the pages were **not** rendered with a signed-in user. Without keys the app stops with Clerk's "keys are missing" error, as expected | **Not verified** |
+| **The web UI with a real sign-in** | Needs a Clerk instance (publishable + secret key, Convex integration activated). I did not create one, so the pages were **not** rendered with a signed-in user. Without keys the app stops with Clerk's "keys are missing" error, as expected | **Not verified** |
 | The 08:00 UTC schedule firing on its own, and the error workflow for a *scheduled* run | Only the manual/CLI run was exercised (n8n does not run error workflows for manual runs). The error workflow was verified on a webhook (production) execution | **Not verified** |
 
 ## Architecture
@@ -99,8 +99,16 @@ Either way it writes `NEXT_PUBLIC_CONVEX_URL` / `NEXT_PUBLIC_CONVEX_SITE_URL` to
 ### 2. Clerk
 
 1. Create a Clerk application (development instance).
-2. In Clerk, create a JWT template from the **Convex** preset. Its name must be `convex` (that is what `ConvexProviderWithClerk` asks for). Convex reads `email` and `given_name` (falling back to `name`) from the token for the user row; make sure the template includes them. Without `email`, notifications for that user are skipped. (Not verified against a real Clerk instance, see the table above.)
-3. Put the keys in `.env.local` (see `.env.example`) and tell Convex the issuer:
+2. **API keys** page (https://dashboard.clerk.com/last-active?path=api-keys), *Quick Copy* section: copy the Publishable and Secret keys into `.env.local` as `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` and `CLERK_SECRET_KEY` (see `.env.example`).
+3. Activate the **Convex integration** (https://dashboard.clerk.com/apps/setup/convex). This makes the session token carry `aud: "convex"`, which `ConvexProviderWithClerk` detects, and shows your Frontend API URL.
+4. **Sessions** page (https://dashboard.clerk.com/~/sessions), *Claims*: add the two claims Convex uses for the user row. Without `email`, notifications for that user are recorded as failed.
+
+```json
+"email": "{{user.primary_email_address}}",
+"given_name": "{{user.first_name}}"
+```
+
+5. Tell Convex which issuer to trust (the Frontend API URL):
 
 ```bash
 npx convex env set CLERK_JWT_ISSUER_DOMAIN https://<your-instance>.clerk.accounts.dev
