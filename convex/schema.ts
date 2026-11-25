@@ -6,6 +6,7 @@ export const loanStatus = v.union(
   v.literal("approved"),
   v.literal("rejected"),
   v.literal("returned"),
+  v.literal("cancelled"),
 );
 
 export default defineSchema({

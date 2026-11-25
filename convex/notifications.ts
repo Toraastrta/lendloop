@@ -25,18 +25,19 @@ export type LoanEventPayload = {
   eventId: string;
   type: string;
   occurredAt: string;
-  loan: { id: string; toolName: string; startDate: string; endDate: string; status: string };
+  loan: { id: string; toolName: string; startDate: string; endDate: string; status: string; reason?: string };
   recipient: { role: "lender" | "borrower"; firstName: string; email: string };
 };
 
-export async function enqueueLoanEvent(ctx: MutationCtx, loan: Doc<"loans">, type: string) {
+export async function enqueueLoanEvent(ctx: MutationCtx, loan: Doc<"loans">, type: string, reason?: string) {
   // Status only moves forward, so loanId + type is unique per real event.
   // n8n can use it to drop duplicate deliveries.
   const eventId = `${loan._id}:${type}`;
   const existing = await ctx.db.query("outbox").withIndex("by_event", (q) => q.eq("eventId", eventId)).unique();
   if (existing) return;
 
-  const recipientRole = type === "loan.requested" ? "lender" : "borrower";
+  // The lender hears about new and withdrawn requests; the borrower about decisions.
+  const recipientRole = type === "loan.requested" || type === "loan.cancelled" ? "lender" : "borrower";
   const recipient = await ctx.db.get(recipientRole === "lender" ? loan.lenderId : loan.borrowerId);
   if (!recipient?.email) {
     // Nothing to deliver to. Record it instead of letting n8n "succeed"
@@ -54,6 +55,7 @@ export async function enqueueLoanEvent(ctx: MutationCtx, loan: Doc<"loans">, typ
       startDate: loan.startDate,
       endDate: loan.endDate,
       status: loan.status,
+      ...(reason ? { reason } : {}),
     },
     recipient: { role: recipientRole, firstName: recipient.name, email: recipient.email },
   };

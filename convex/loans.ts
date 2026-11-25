@@ -10,24 +10,29 @@ type LoanStatus = Infer<typeof loanStatus>;
 
 /** Allowed transitions. Anything else is rejected server-side. */
 const TRANSITIONS: Record<LoanStatus, LoanStatus[]> = {
-  pending: ["approved", "rejected"],
+  pending: ["approved", "rejected", "cancelled"],
   approved: ["returned"],
   rejected: [],
   returned: [],
+  cancelled: [],
 };
+
+/** Why a request was declined by the system rather than by the lender. */
+export type DeclineReason = "listing_removed" | "dates_taken";
 
 export async function setLoanStatus(
   ctx: MutationCtx,
   loan: Doc<"loans">,
   next: LoanStatus,
-  opts: { listingDeleted?: boolean } = {},
+  opts: { listingDeleted?: boolean; reason?: DeclineReason } = {},
 ) {
   // Extra transition only used when a listing is deleted: an approved loan
   // that has not started yet is cancelled (borrower is notified).
   const cancelFuture = opts.listingDeleted && loan.status === "approved" && next === "rejected";
   if (!cancelFuture && !TRANSITIONS[loan.status].includes(next)) throw new ConvexError("INVALID_TRANSITION");
   await ctx.db.patch(loan._id, { status: next, updatedAt: Date.now() });
-  await enqueueLoanEvent(ctx, { ...loan, status: next }, `loan.${next}`);
+  const reason = opts.listingDeleted ? "listing_removed" : opts.reason;
+  await enqueueLoanEvent(ctx, { ...loan, status: next }, `loan.${next}`, reason);
 }
 
 export const request = mutation({
@@ -85,6 +90,24 @@ export const approve = mutation({
       throw new ConvexError("DATES_UNAVAILABLE");
     }
     await setLoanStatus(ctx, loan, "approved");
+    // Other pending requests for overlapping dates can never be approved now.
+    // Decline them so those borrowers hear back instead of waiting forever.
+    for (const l of others) {
+      if (l._id !== loan._id && l.status === "pending" && overlaps(l.startDate, l.endDate, loan.startDate, loan.endDate)) {
+        await setLoanStatus(ctx, l, "rejected", { reason: "dates_taken" });
+      }
+    }
+  },
+});
+
+/** The borrower withdraws a pending request (e.g. to change the dates). */
+export const cancel = mutation({
+  args: { loanId: v.id("loans") },
+  handler: async (ctx, { loanId }) => {
+    const me = await requireUser(ctx);
+    const loan = await loadLoan(ctx, loanId);
+    if (loan.borrowerId !== me._id) forbidden();
+    await setLoanStatus(ctx, loan, "cancelled");
   },
 });
 

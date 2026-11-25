@@ -13,6 +13,7 @@ A small neighborhood board for lending and borrowing tools: list a tool, request
 - [Reliability: retries, idempotency, visible failures](#reliability-retries-idempotency-visible-failures)
 - [Data minimization](#data-minimization)
 - [Tests](#tests)
+- [Beyond the brief: problems found by using it](#beyond-the-brief-problems-found-by-using-it)
 - [What I would change for production](#what-i-would-change-for-production)
 
 ## What was verified
@@ -25,6 +26,7 @@ I want to be precise about what I actually ran.
 | HMAC signing/verification | 9 unit tests (`convex/lib/hmac.test.ts`), including a cross-check against Node's `createHmac` (the algorithm the n8n Code nodes use) | Passing |
 | Duplicate prevention / idempotent write-back / retries / dead letter | 8 `convex-test` tests (`convex/idempotency.test.ts`) | Passing |
 | Fixes from an independent code review | 6 regression tests (`convex/review-fixes.test.ts`), see [Review follow-up](#review-follow-up) | Passing |
+| Problems found by using the app (beyond the brief) | 5 tests (`convex/beyond-brief.test.ts`) plus the browser and Mailpit checks in [Beyond the brief](#beyond-the-brief-problems-found-by-using-it) | Passing / done manually |
 | Convex → n8n notification, end to end | Local Convex backend + n8n + Mailpit in Docker: a real loan request produced a signed webhook, n8n verified it and Mailpit received the email | Done manually |
 | n8n rejects unsigned, tampered and stale webhooks; drops a replayed event | `curl`/Node requests against the running n8n: 401, 401, 401, and `{"skipped":true}` with no second email | Done manually |
 | Daily overdue workflow, end to end | Ran the workflow (manual trigger via `n8n execute`): fetched overdue loans from Convex, emailed the borrower, wrote `reminder_sent` back; a second run sent nothing | Done manually |
@@ -186,12 +188,13 @@ All checks run inside Convex functions (`convex/lib/auth.ts`). The UI hides butt
 | See condition, description, Trusted Lender badge; request a loan | Signed-in users (`tools.listForMembers`, `loans.request`); not your own tool |
 | Edit a listing | Its owner only |
 | Delete a listing | Its owner, or an admin |
+| Withdraw a pending request | Its borrower only |
 | Approve / decline / mark returned | The lender (tool owner) only. Admins cannot act on other people's loans; that was a deliberate choice, since the brief only gives admins delete, view-all and Trusted Lender |
 | See a loan | Its borrower and lender; admins see all (`loans.adminListAll`) |
 | Mark a user Trusted Lender, see failed notifications, retry them | Admin |
 | Become admin | Nobody, from a client. Only `users:setRole`, an internal function you run with deploy access |
 
-Other server-side rules: name/email for a user row come from the verified JWT, never from arguments (first name only); new users are always `user`; loan status follows a fixed state machine (`pending → approved|rejected`, `approved → returned`); date ranges are validated; overlapping approved loans are refused; a request whose start date has passed can only be declined; deleting a listing declines its pending requests and approved loans that haven't started (an in-progress loan stays, since the borrower still has the tool).
+Other server-side rules: name/email for a user row come from the verified JWT, never from arguments (first name only); new users are always `user`; loan status follows a fixed state machine (`pending → approved|rejected|cancelled`, `approved → returned`); date ranges are validated; overlapping approved loans are refused, and approving a request declines the other pending requests for overlapping dates (with a reason, so those borrowers aren't left waiting); a request whose start date has passed can only be declined; deleting a listing declines its pending requests and approved loans that haven't started (an in-progress loan stays, since the borrower still has the tool).
 
 ## Integration security
 
@@ -244,7 +247,7 @@ Remaining gaps, stated honestly:
 ## Tests
 
 ```bash
-npm test          # 34 tests, Vitest + convex-test (edge-runtime)
+npm test          # 39 tests, Vitest + convex-test (edge-runtime)
 npm run typecheck
 npm run lint
 ```
@@ -254,8 +257,23 @@ npm run lint
 - `convex/idempotency.test.ts`: duplicate pending request; overlapping approvals; write-back retried through the real signed HTTP endpoint (one row); reminded loans not re-listed, failed ones re-listed; unsigned / stale / wrong-purpose requests rejected and write nothing; 503 when the secret is unset; outbound payload is signed and minimal and recorded once; retry → dead letter → admin retry.
 
 - `convex/review-fixes.test.ts`: expired request can't be approved; deleting a listing cancels future approved loans; no-email recipient recorded as failed, nothing sent; stuck outbox row re-queued; lender name hidden until approval; first name only.
+- `convex/beyond-brief.test.ts`: borrower withdraws a pending request (lender notified, borrower can request again); only the borrower, only while pending; approving declines overlapping pending requests with reason `dates_taken`; a deleted listing's decline carries `listing_removed`, a lender's own decline carries no reason; `users.me` exposes `hasEmail`, never the address.
 
-I also checked the tests can fail: removing the lender check in `loans.approve` makes the authorization test fail.
+I also checked the tests can fail: removing the lender check in `loans.approve` makes the authorization test fail, and removing the overlapping-request decline makes its test fail.
+
+## Beyond the brief: problems found by using it
+
+Driving the app end to end (two users, real emails in Mailpit) turned up problems the brief's checklist doesn't mention. I fixed the ones that hurt real use:
+
+| Problem (how it showed up) | Fix | Checked |
+| --- | --- | --- |
+| A borrower could not withdraw a pending request. With "one pending request per tool", a typo in the dates left them stuck until the lender acted (I hit `ALREADY_REQUESTED` myself while testing) | `loans.cancel` (borrower only, pending only), new `cancelled` status, *Cancel request* button, lender gets a "request withdrawn" email | Test; in the browser: cancel → `cancelled`, re-request accepted, lender email in Mailpit |
+| Approving one request left overlapping pending requests "pending" forever: they could never be approved, and their borrowers were never told | Approving declines overlapping pending requests with reason `dates_taken` | Test (fails without the fix); in the browser: approving Bob declined Alice's overlapping request, Alice got "lent to someone else for overlapping dates" |
+| When a listing was deleted, the borrower's email just said "declined" | The decline carries `reason: "listing_removed"`; the email says the listing was removed and the booking is cancelled | Test; email checked in Mailpit |
+| A user without an email address got "Notification failed" in the history but was never told why | Dashboard banner: no email, so no notifications; how to add one. `users.me` returns `hasEmail`, not the address | Test only (my test account has an email) |
+| Nothing stopped a double click on Approve/Decline from sending the mutation twice; the second would fail with "That action isn't available" (found by reading the code, not observed) | Buttons are disabled while an action is in flight | Code review and type check; not observed visually (the mutation is too fast to catch) |
+
+The decline reason is an optional field in the webhook payload (no personal data). Older n8n templates ignore it and send the generic text, so the change is backward compatible.
 
 ## What I would change for production
 
@@ -268,7 +286,7 @@ I also checked the tests can fail: removing the lender check in `loans.approve` 
 - **Auth:** set the admin role from Clerk organization roles or a signed claim with an audit trail, rather than a CLI command; add rate limits on request creation.
 - **Observability:** structured logs from Convex and n8n into one place (e.g. Datadog/Sentry), an alert on the count of `failed` outbox rows, and a dashboard of reminder outcomes.
 - **Retention:** expire `automationEvents` and `outbox` rows after a set period; define what is deleted when a user deletes their account (Clerk webhook → Convex).
-- **UI:** server-rendered public page with caching, pagination, edit-listing UI (the mutation exists, the form doesn't), dates in the user's time zone (everything is UTC today, so "today" is off by a day in the evening west of UTC), busy states on approve/decline, and a way for borrowers to cancel a pending request.
+- **UI:** server-rendered public page with caching, pagination, edit-listing UI (the mutation exists, the form doesn't), dates in the user's time zone (everything is UTC today, so "today" is off by a day in the evening west of UTC), and expiring pending requests whose start date has passed (today the lender declines or the borrower withdraws them).
 
 ## Review follow-up
 

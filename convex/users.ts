@@ -37,7 +37,8 @@ export const me = query({
   handler: async (ctx) => {
     const user = await currentUser(ctx);
     if (!user) return null;
-    return { _id: user._id, name: user.name, role: user.role, trustedLender: user.trustedLender };
+    // hasEmail, not the address: the UI only needs to warn when emails can't reach you.
+    return { _id: user._id, name: user.name, role: user.role, trustedLender: user.trustedLender, hasEmail: Boolean(user.email) };
   },
 });
 
