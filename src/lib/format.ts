@@ -17,6 +17,10 @@ const MESSAGES: Record<string, string> = {
   INVALID_CONDITION: "Condition must be 1-40 characters.",
   INVALID_DESCRIPTION: "Description must be at most 500 characters.",
   INVALID_CATEGORY: "Please pick a category.",
+  PHOTO_TOO_LARGE: "That photo is too large even after resizing. Please try another one.",
+  PHOTO_NOT_JPEG: "That file couldn't be read as a photo.",
+  PHOTO_HAS_METADATA: "The photo still contained location or camera data and was refused.",
+  PHOTO_UNREADABLE: "That file couldn't be opened as an image.",
 };
 
 export function errorMessage(e: unknown) {

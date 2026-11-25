@@ -1,11 +1,15 @@
 "use client";
 
 import { useMutation, useQuery } from "convex/react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { api } from "../../../convex/_generated/api";
 import type { Id } from "../../../convex/_generated/dataModel";
 import { CATEGORIES } from "../../../convex/lib/validate";
 import { errorMessage } from "@/lib/format";
+import { usePhotoUpload } from "@/lib/photo-upload";
+import { ToolPhoto } from "../ToolPhoto";
+
+const PHOTO_NOTE = "Location and camera data are removed before upload.";
 
 export function MyListings() {
   const tools = useQuery(api.tools.myListings);
@@ -32,12 +36,14 @@ export function MyListings() {
       ) : (
         <ul className="divide-y divide-stone-200 rounded-lg border border-stone-200 bg-white">
           {tools.map((t) => (
-            <li key={t._id} className="flex items-center justify-between gap-4 p-4">
-              <div>
+            <li key={t._id} className="flex flex-wrap items-center gap-4 p-4">
+              <ToolPhoto url={t.photoUrl} name={t.name} category={t.category} className="h-16 w-20 shrink-0 rounded-md" />
+              <div className="min-w-0 flex-1">
                 <p className="font-medium">{t.name}</p>
                 <p className="text-sm text-stone-500">
                   {t.category} · {t.condition}
                 </p>
+                <PhotoControls toolId={t._id} hasPhoto={Boolean(t.photoUrl)} />
               </div>
               <button type="button" onClick={() => onRemove(t._id)} className="text-sm text-red-700 hover:underline">
                 Delete
@@ -50,9 +56,59 @@ export function MyListings() {
   );
 }
 
+function PhotoControls({ toolId, hasPhoto }: { toolId: Id<"tools">; hasPhoto: boolean }) {
+  const upload = usePhotoUpload();
+  const removePhoto = useMutation(api.photos.removePhoto);
+  const input = useRef<HTMLInputElement>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function run(fn: () => Promise<unknown>) {
+    setBusy(true);
+    setError(null);
+    try {
+      await fn();
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setBusy(false);
+      if (input.current) input.current.value = "";
+    }
+  }
+
+  const link = "text-xs font-medium text-emerald-800 hover:underline disabled:opacity-50";
+  return (
+    <div className="mt-1 flex flex-wrap items-center gap-3">
+      <input
+        ref={input}
+        type="file"
+        accept="image/*"
+        className="sr-only"
+        aria-label={hasPhoto ? "Change photo" : "Add photo"}
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          if (file) void run(() => upload(toolId, file));
+        }}
+      />
+      <button type="button" disabled={busy} className={link} onClick={() => input.current?.click()}>
+        {busy ? "Working…" : hasPhoto ? "Change photo" : "Add photo"}
+      </button>
+      {hasPhoto && (
+        <button type="button" disabled={busy} className={`${link} text-stone-500`} onClick={() => run(() => removePhoto({ toolId }))}>
+          Remove photo
+        </button>
+      )}
+      {error && <span className="text-xs text-red-700">{error}</span>}
+    </div>
+  );
+}
+
 function NewToolForm() {
   const create = useMutation(api.tools.create);
+  const upload = usePhotoUpload();
   const [form, setForm] = useState({ name: "", category: CATEGORIES[0] as string, condition: "Good", description: "" });
+  const [photo, setPhoto] = useState<File | null>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -61,8 +117,18 @@ function NewToolForm() {
     setBusy(true);
     setError(null);
     try {
-      await create(form);
+      const toolId = await create(form);
+      if (photo) {
+        try {
+          await upload(toolId, photo);
+        } catch (err) {
+          // The listing exists; say so instead of hiding it behind an error.
+          setError(`Listing added, but the photo wasn't: ${errorMessage(err)} You can add one from the list below.`);
+        }
+      }
       setForm({ ...form, name: "", description: "" });
+      setPhoto(null);
+      if (fileInput.current) fileInput.current.value = "";
     } catch (err) {
       setError(errorMessage(err));
     } finally {
@@ -90,13 +156,24 @@ function NewToolForm() {
         Condition
         <input className={input} maxLength={40} required value={form.condition} onChange={(e) => setForm({ ...form, condition: e.target.value })} />
       </label>
+      <label className="flex flex-col gap-1 text-sm">
+        Photo (optional)
+        <input
+          ref={fileInput}
+          type="file"
+          accept="image/*"
+          className="text-sm file:mr-2 file:rounded file:border file:border-stone-300 file:bg-white file:px-2 file:py-1 file:text-sm"
+          onChange={(e) => setPhoto(e.target.files?.[0] ?? null)}
+        />
+        <span className="text-xs text-stone-500">{PHOTO_NOTE}</span>
+      </label>
       <label className="flex flex-col gap-1 text-sm sm:col-span-2">
         Short description
         <textarea className={input} maxLength={500} rows={2} value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
       </label>
       {error && <p className="text-sm text-red-700 sm:col-span-2">{error}</p>}
       <button disabled={busy} className="justify-self-start rounded-md bg-emerald-700 px-4 py-1.5 text-sm font-medium text-white hover:bg-emerald-800 disabled:opacity-50">
-        Add listing
+        {busy ? "Adding…" : "Add listing"}
       </button>
     </form>
   );

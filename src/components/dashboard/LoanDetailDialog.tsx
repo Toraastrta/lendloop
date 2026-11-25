@@ -5,6 +5,7 @@ import { useEffect, useRef } from "react";
 import { api } from "../../../convex/_generated/api";
 import type { Id } from "../../../convex/_generated/dataModel";
 import { AUTOMATION_LABELS, timeAgo } from "@/lib/format";
+import { ToolPhoto } from "../ToolPhoto";
 
 export const STATUS_STYLE: Record<string, string> = {
   pending: "bg-stone-100 text-stone-700",
@@ -199,6 +200,9 @@ function DetailBody({ loan, actions }: { loan: Detail; actions?: React.ReactNode
         <h3 className="text-sm font-semibold">Tool</h3>
         {loan.tool ? (
           <>
+            {loan.tool.photoUrl && (
+              <ToolPhoto url={loan.tool.photoUrl} name={loan.toolName} category={loan.tool.category} className="mb-2 aspect-[4/3] w-full rounded-lg" />
+            )}
             <p className="text-sm text-stone-600">
               {loan.tool.category} · {loan.tool.condition}
             </p>

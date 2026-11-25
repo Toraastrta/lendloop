@@ -26,6 +26,7 @@ I want to be precise about what I actually ran.
 | HMAC signing/verification | 9 unit tests (`convex/lib/hmac.test.ts`), including a cross-check against Node's `createHmac` (the algorithm the n8n Code nodes use) | Passing |
 | Duplicate prevention / idempotent write-back / retries / dead letter | 8 `convex-test` tests (`convex/idempotency.test.ts`) | Passing |
 | Fixes from an independent code review | 6 regression tests (`convex/review-fixes.test.ts`), see [Review follow-up](#review-follow-up) | Passing |
+| Listing photos: metadata stripped and checked | 9 tests (`convex/photos.test.ts`). In the browser: a JPEG carrying GPS coordinates and an orientation tag was listed through the real form; the stored file has no EXIF/APP1 segment and no GPS data, and is rotated per the tag (400×300 → 300×400). The same file sent straight to the API, skipping the browser, was refused with `PHOTO_HAS_METADATA` and deleted | Passing / done manually |
 | Problems found by using the app (beyond the brief) | 8 tests (`convex/beyond-brief.test.ts`) plus the browser and Mailpit checks in [Beyond the brief](#beyond-the-brief-problems-found-by-using-it) | Passing / done manually |
 | Convex → n8n notification, end to end | Local Convex backend + n8n + Mailpit in Docker: a real loan request produced a signed webhook, n8n verified it and Mailpit received the email | Done manually |
 | n8n rejects unsigned, tampered and stale webhooks; drops a replayed event | `curl`/Node requests against the running n8n: 401, 401, 401, and `{"skipped":true}` with no second email | Done manually |
@@ -65,6 +66,7 @@ Code map:
 | Path | What it is |
 | --- | --- |
 | `convex/schema.ts` | Tables: `users`, `tools`, `loans`, `automationEvents`, `outbox` |
+| `convex/photos.ts`, `convex/lib/photo.ts`, `src/lib/photo-upload.ts` | Listing photos: browser re-encode, server metadata check, attach/replace/remove, orphan cleanup |
 | `convex/lib/auth.ts` | `requireUser` / `requireAdmin`: the only place identity and role are resolved |
 | `convex/tools.ts`, `convex/loans.ts`, `convex/users.ts` | Public and member queries, mutations with ownership checks, state machine for loans |
 | `convex/notifications.ts`, `convex/crons.ts` | Outbox, signed delivery to n8n, retries, dead letter, admin retry, sweep for stuck deliveries |
@@ -236,18 +238,19 @@ Remaining gaps, stated honestly:
 ## Data minimization
 
 - **Public page:** tool name and category only. No owner, description or availability. A test asserts the exact keys returned.
-- **Signed-in catalog:** adds condition, description and a Trusted Lender badge, but still not who owns the tool. The other party's first name only appears once you are part of a loan.
+- **Signed-in catalog:** adds condition, description, photo and a Trusted Lender badge, but still not who owns the tool. The other party's first name only appears once you are part of a loan.
 - **Users table:** first name and email from Clerk, role, Trusted Lender flag. No phone, address or full profile. Email is never returned to other users; it is only read server-side to address emails.
 - **Webhook payload to n8n:** event id and type, tool name, dates, status, and *only the recipient* (role, first name, email). The other party's identity, user ids and the tool description are not sent; a test checks the borrower's email is absent from a lender notification.
 - **Overdue endpoint:** loan id, tool name, end date, days overdue, borrower first name and email. Nothing else. A captured signed request could be replayed within the 5-minute window to read this list again; production should add a nonce (see below).
 - **n8n execution data:** successful executions are not stored (`saveDataSuccessExecution: none`) because they contain email addresses; failed ones are kept for debugging. Alert emails contain no payload, and email-like strings in the error message are redacted (SMTP errors often quote the recipient).
 - **Who owns a tool:** a borrower sees the lender's name only once the request is approved, so filing requests can't be used to de-anonymize listings.
+- **Photos:** a phone photo's EXIF usually holds the GPS position of where it was taken, which for a tool is often the owner's home; that would undo the "owner stays anonymous" rule. The browser re-encodes every photo to JPEG through a canvas (max 1200 px), which carries no EXIF, after applying the orientation tag to the pixels. The server does not trust that: `setPhoto` reads the stored bytes and refuses anything that is not a JPEG under 1 MB or that still has EXIF/XMP (APP1) or IPTC (APP13) segments, deleting the upload. Photos are shown to signed-in members only (the public page stays name + category). A file already attached to a listing is never deleted by `setPhoto`, so passing someone else's photo id can't be used to remove it. Replaced and removed photos and deleted listings delete their files; uploads never attached are deleted after an hour by a cron.
 - **History:** the loan keeps a snapshot of the tool name so history survives a deleted listing, without keeping the listing.
 
 ## Tests
 
 ```bash
-npm test          # 42 tests, Vitest + convex-test (edge-runtime)
+npm test          # 51 tests, Vitest + convex-test (edge-runtime)
 npm run typecheck
 npm run lint
 ```
@@ -287,6 +290,7 @@ The decline reason is an optional field in the webhook payload (no personal data
 - **Reminders:** paginate the overdue query instead of `take(500)`, and send the write-back per loan right after each email to shrink the at-least-once window.
 - **Auth:** set the admin role from Clerk organization roles or a signed claim with an audit trail, rather than a CLI command; add rate limits on request creation.
 - **Observability:** structured logs from Convex and n8n into one place (e.g. Datadog/Sentry), an alert on the count of `failed` outbox rows, and a dashboard of reminder outcomes.
+- **Photos:** Convex storage URLs are unguessable but not access-checked, so a leaked URL works for anyone; serve photos through an auth-checked HTTP action or short-lived signed URLs. Re-encode on the server (e.g. `sharp` in a Node action) instead of only refusing, so non-browser clients can upload too; add content moderation and a per-user upload rate limit.
 - **Retention:** expire `automationEvents` and `outbox` rows after a set period; define what is deleted when a user deletes their account (Clerk webhook → Convex).
 - **UI:** server-rendered public page with caching, pagination, edit-listing UI (the mutation exists, the form doesn't), dates in the user's time zone (everything is UTC today, so "today" is off by a day in the evening west of UTC), and expiring pending requests whose start date has passed (today the lender declines or the borrower withdraws them).
 

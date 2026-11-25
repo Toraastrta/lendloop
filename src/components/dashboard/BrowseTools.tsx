@@ -6,6 +6,7 @@ import { api } from "../../../convex/_generated/api";
 import type { Id } from "../../../convex/_generated/dataModel";
 import { errorMessage } from "@/lib/format";
 import { CategoryFilter } from "../CategoryFilter";
+import { ToolPhoto } from "../ToolPhoto";
 
 export function BrowseTools() {
   const [category, setCategory] = useState("");
@@ -20,20 +21,23 @@ export function BrowseTools() {
       ) : (
         <ul className="grid gap-3 sm:grid-cols-2">
           {tools.map((t) => (
-            <li key={t._id} className="space-y-2 rounded-lg border border-stone-200 bg-white p-4">
-              <div className="flex items-start justify-between gap-2">
-                <div>
-                  <p className="font-medium">{t.name}</p>
-                  <p className="text-sm text-stone-500">
-                    {t.category} · {t.condition}
-                  </p>
+            <li key={t._id} className="overflow-hidden rounded-lg border border-stone-200 bg-white">
+              <ToolPhoto url={t.photoUrl} name={t.name} category={t.category} className="aspect-[4/3] w-full" />
+              <div className="space-y-2 p-4">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <p className="font-medium">{t.name}</p>
+                    <p className="text-sm text-stone-500">
+                      {t.category} · {t.condition}
+                    </p>
+                  </div>
+                  {t.trustedLender && (
+                    <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800">Trusted Lender</span>
+                  )}
                 </div>
-                {t.trustedLender && (
-                  <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800">Trusted Lender</span>
-                )}
+                {t.description && <p className="text-sm text-stone-700">{t.description}</p>}
+                {t.isMine ? <p className="text-xs text-stone-400">Your listing</p> : <RequestForm toolId={t._id} />}
               </div>
-              {t.description && <p className="text-sm text-stone-700">{t.description}</p>}
-              {t.isMine ? <p className="text-xs text-stone-400">Your listing</p> : <RequestForm toolId={t._id} />}
             </li>
           ))}
         </ul>

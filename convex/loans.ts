@@ -201,7 +201,14 @@ export const detail = query({
       viewer,
       requestedAt: loan._creationTime,
       updatedAt: loan.updatedAt,
-      tool: tool ? { category: tool.category, condition: tool.condition, description: tool.description } : null,
+      tool: tool
+        ? {
+            category: tool.category,
+            condition: tool.condition,
+            description: tool.description,
+            photoUrl: tool.photoId ? await ctx.storage.getUrl(tool.photoId) : null,
+          }
+        : null,
       history: history.map((e) => ({
         kind: e.kind,
         at: e.at,

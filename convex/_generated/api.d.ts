@@ -14,9 +14,11 @@ import type * as dev from "../dev.js";
 import type * as http from "../http.js";
 import type * as lib_auth from "../lib/auth.js";
 import type * as lib_hmac from "../lib/hmac.js";
+import type * as lib_photo from "../lib/photo.js";
 import type * as lib_validate from "../lib/validate.js";
 import type * as loans from "../loans.js";
 import type * as notifications from "../notifications.js";
+import type * as photos from "../photos.js";
 import type * as tools from "../tools.js";
 import type * as users from "../users.js";
 
@@ -33,9 +35,11 @@ declare const fullApi: ApiFromModules<{
   http: typeof http;
   "lib/auth": typeof lib_auth;
   "lib/hmac": typeof lib_hmac;
+  "lib/photo": typeof lib_photo;
   "lib/validate": typeof lib_validate;
   loans: typeof loans;
   notifications: typeof notifications;
+  photos: typeof photos;
   tools: typeof tools;
   users: typeof users;
 }>;

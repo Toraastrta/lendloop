@@ -27,9 +27,12 @@ export default defineSchema({
     category: v.string(),
     condition: v.string(),
     description: v.string(),
+    // Re-encoded JPEG, checked server-side for metadata (convex/lib/photo.ts).
+    photoId: v.optional(v.id("_storage")),
   })
     .index("by_owner", ["ownerId"])
-    .index("by_category", ["category"]),
+    .index("by_category", ["category"])
+    .index("by_photo", ["photoId"]),
 
   loans: defineTable({
     toolId: v.id("tools"),

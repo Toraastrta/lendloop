@@ -3,6 +3,7 @@ import { mutation, query } from "./_generated/server";
 import { currentUser, forbidden, requireUser } from "./lib/auth";
 import { checkCategory, cleanText, todayUtc } from "./lib/validate";
 import { setLoanStatus } from "./loans";
+import { deletePhoto } from "./photos";
 
 /** Public, unauthenticated catalog. Returns name + category only:
  *  no owner id, no owner name, no description. */
@@ -35,6 +36,7 @@ export const listForMembers = query({
           category: t.category,
           condition: t.condition,
           description: t.description,
+          photoUrl: t.photoId ? await ctx.storage.getUrl(t.photoId) : null,
           isMine: t.ownerId === me._id,
           trustedLender: owner?.trustedLender ?? false,
         };
@@ -48,7 +50,10 @@ export const myListings = query({
   handler: async (ctx) => {
     const me = await currentUser(ctx);
     if (!me) return [];
-    return await ctx.db.query("tools").withIndex("by_owner", (q) => q.eq("ownerId", me._id)).take(200);
+    const tools = await ctx.db.query("tools").withIndex("by_owner", (q) => q.eq("ownerId", me._id)).take(200);
+    return await Promise.all(
+      tools.map(async ({ photoId, ...t }) => ({ ...t, photoUrl: photoId ? await ctx.storage.getUrl(photoId) : null })),
+    );
   },
 });
 
@@ -108,6 +113,7 @@ export const remove = mutation({
         await setLoanStatus(ctx, loan, "rejected", { listingDeleted: true });
       }
     }
+    await deletePhoto(ctx, tool.photoId);
     await ctx.db.delete(toolId);
   },
 });
