@@ -11,7 +11,8 @@ import { ToolPhoto } from "../ToolPhoto";
 
 const PHOTO_NOTE = "Location and camera data are removed before upload.";
 
-export function MyListings() {
+/** The list of your tools. Adding one happens in the "+ List a tool" dialog (see Dashboard). */
+export function MyListings({ onAdd }: { onAdd: () => void }) {
   const tools = useQuery(api.tools.myListings);
   const remove = useMutation(api.tools.remove);
   const [error, setError] = useState<string | null>(null);
@@ -27,12 +28,16 @@ export function MyListings() {
 
   return (
     <section className="space-y-6">
-      <NewToolForm />
       {error && <p className="text-sm text-red-700">{error}</p>}
       {tools === undefined ? (
         <p className="text-stone-500">Loading…</p>
       ) : tools.length === 0 ? (
-        <p className="text-stone-500">You haven&apos;t listed any tools yet.</p>
+        <div className="space-y-3 rounded-lg border border-dashed border-stone-300 p-8 text-center">
+          <p className="text-stone-500">You haven&apos;t listed any tools yet.</p>
+          <button type="button" onClick={onAdd} className="rounded-md bg-emerald-700 px-4 py-1.5 text-sm font-medium text-white hover:bg-emerald-800">
+            + List your first tool
+          </button>
+        </div>
       ) : (
         <ul className="divide-y divide-stone-200 rounded-lg border border-stone-200 bg-white">
           {tools.map((t) => (
@@ -103,7 +108,7 @@ function PhotoControls({ toolId, hasPhoto }: { toolId: Id<"tools">; hasPhoto: bo
   );
 }
 
-function NewToolForm() {
+export function NewToolForm({ onDone, onCancel }: { onDone: () => void; onCancel: () => void }) {
   const create = useMutation(api.tools.create);
   const upload = usePhotoUpload();
   const [form, setForm] = useState({ name: "", category: CATEGORIES[0] as string, condition: "Good", description: "" });
@@ -123,12 +128,15 @@ function NewToolForm() {
           await upload(toolId, photo);
         } catch (err) {
           // The listing exists; say so instead of hiding it behind an error.
-          setError(`Listing added, but the photo wasn't: ${errorMessage(err)} You can add one from the list below.`);
+          // The listing exists: say so and keep the dialog open instead of hiding the error.
+          setError(`Listing added, but the photo wasn't: ${errorMessage(err)} You can add one from My listings.`);
+          setForm({ ...form, name: "", description: "" });
+          setPhoto(null);
+          if (fileInput.current) fileInput.current.value = "";
+          return;
         }
       }
-      setForm({ ...form, name: "", description: "" });
-      setPhoto(null);
-      if (fileInput.current) fileInput.current.value = "";
+      onDone();
     } catch (err) {
       setError(errorMessage(err));
     } finally {
@@ -138,8 +146,10 @@ function NewToolForm() {
 
   const input = "rounded border border-stone-300 px-2 py-1.5";
   return (
-    <form onSubmit={submit} className="grid gap-3 rounded-lg border border-stone-200 bg-white p-4 sm:grid-cols-2">
-      <h2 className="font-medium sm:col-span-2">List a tool</h2>
+    <form onSubmit={submit} className="grid gap-3 p-5 sm:grid-cols-2">
+      <h2 id="new-tool-title" className="text-lg font-semibold sm:col-span-2">
+        List a tool
+      </h2>
       <label className="flex flex-col gap-1 text-sm">
         Name
         <input className={input} maxLength={80} required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
@@ -172,9 +182,14 @@ function NewToolForm() {
         <textarea className={input} maxLength={500} rows={2} value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
       </label>
       {error && <p className="text-sm text-red-700 sm:col-span-2">{error}</p>}
-      <button disabled={busy} className="justify-self-start rounded-md bg-emerald-700 px-4 py-1.5 text-sm font-medium text-white hover:bg-emerald-800 disabled:opacity-50">
-        {busy ? "Adding…" : "Add listing"}
-      </button>
+      <div className="flex justify-end gap-2 border-t border-stone-100 pt-4 sm:col-span-2">
+        <button type="button" onClick={onCancel} className="rounded-md border border-stone-300 bg-white px-3 py-1.5 text-sm font-medium">
+          Cancel
+        </button>
+        <button disabled={busy} className="rounded-md bg-emerald-700 px-4 py-1.5 text-sm font-medium text-white hover:bg-emerald-800 disabled:opacity-50">
+          {busy ? "Adding…" : "Add listing"}
+        </button>
+      </div>
     </form>
   );
 }

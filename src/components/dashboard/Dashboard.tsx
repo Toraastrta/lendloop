@@ -7,7 +7,8 @@ import { errorMessage } from "@/lib/format";
 import { AdminPanel } from "./AdminPanel";
 import { BrowseTools } from "./BrowseTools";
 import { IncomingRequests, MyRequests } from "./LoanLists";
-import { MyListings } from "./MyListings";
+import { Modal } from "../Modal";
+import { MyListings, NewToolForm } from "./MyListings";
 
 const TABS = [
   { id: "browse", label: "Browse" },
@@ -24,6 +25,7 @@ export function Dashboard() {
   const [ready, setReady] = useState(false);
   const [storeError, setStoreError] = useState<string | null>(null);
   const [tab, setTab] = useState<TabId>("browse");
+  const [adding, setAdding] = useState(false);
   const me = useQuery(api.users.me, ready ? {} : "skip");
 
   // Create/refresh our user row from the verified JWT after sign-in.
@@ -51,13 +53,32 @@ export function Dashboard() {
   const tabs = TABS.filter((t) => t.id !== "admin" || me.role === "admin");
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h1 className="text-2xl font-semibold">Hi, {me.name}</h1>
-        <p className="text-sm text-stone-500">
-          {me.role === "admin" ? "Admin" : "Member"}
-          {me.trustedLender ? " · Trusted Lender" : ""}
-        </p>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="flex flex-wrap items-center gap-2 text-2xl font-semibold">
+          Hi, {me.name}
+          {me.role === "admin" && <span className="rounded-full bg-stone-100 px-2 py-0.5 text-xs font-medium text-stone-600">Admin</span>}
+          {me.trustedLender && (
+            <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800">Trusted Lender</span>
+          )}
+        </h1>
+        <button
+          type="button"
+          onClick={() => setAdding(true)}
+          aria-haspopup="dialog"
+          className="rounded-md bg-emerald-700 px-3 py-1.5 text-sm font-medium text-white hover:bg-emerald-800"
+        >
+          <span aria-hidden>+</span> List a tool
+        </button>
       </div>
+      <Modal open={adding} onClose={() => setAdding(false)} labelledBy="new-tool-title">
+        <NewToolForm
+          onCancel={() => setAdding(false)}
+          onDone={() => {
+            setAdding(false);
+            setTab("listings"); // show the new listing where its photo can be managed
+          }}
+        />
+      </Modal>
       {!me.hasEmail && (
         <p role="status" className="rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
           Your account has no email address, so you won&apos;t get notifications or reminders. Add one in your account settings
@@ -82,7 +103,7 @@ export function Dashboard() {
       </div>
       <div role="tabpanel">
         {tab === "browse" && <BrowseTools />}
-        {tab === "listings" && <MyListings />}
+        {tab === "listings" && <MyListings onAdd={() => setAdding(true)} />}
         {tab === "requests" && <MyRequests />}
         {tab === "incoming" && <IncomingRequests />}
         {tab === "admin" && me.role === "admin" && <AdminPanel />}
