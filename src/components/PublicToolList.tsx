@@ -4,18 +4,23 @@ import { useQuery } from "convex/react";
 import { useState } from "react";
 import { api } from "../../convex/_generated/api";
 import { CategoryFilter } from "./CategoryFilter";
+import { SearchBox } from "./SearchBox";
 
 export function PublicToolList() {
   const [category, setCategory] = useState("");
-  const tools = useQuery(api.tools.listPublic, { category: category || undefined });
+  const [q, setQ] = useState("");
+  const tools = useQuery(api.tools.listPublic, { category: category || undefined, q: q || undefined });
 
   return (
     <section className="space-y-4">
+      <SearchBox onSearch={setQ} placeholder="Search tools by name" />
       <CategoryFilter value={category} onChange={setCategory} />
       {tools === undefined ? (
         <p className="text-stone-500">Loading tools…</p>
       ) : tools.length === 0 ? (
-        <p className="text-stone-500">No tools listed{category ? ` in ${category}` : ""} yet.</p>
+        <p className="text-stone-500">
+          {q ? `No tools match “${q}”${category ? ` in ${category}` : ""}.` : `No tools listed${category ? ` in ${category}` : ""} yet.`}
+        </p>
       ) : (
         <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {tools.map((t) => (

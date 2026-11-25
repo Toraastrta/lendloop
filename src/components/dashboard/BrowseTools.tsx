@@ -6,18 +6,21 @@ import { api } from "../../../convex/_generated/api";
 import type { Id } from "../../../convex/_generated/dataModel";
 import { errorMessage } from "@/lib/format";
 import { CategoryFilter } from "../CategoryFilter";
+import { SearchBox } from "../SearchBox";
 import { ToolPhoto } from "../ToolPhoto";
 
 export function BrowseTools() {
   const [category, setCategory] = useState("");
-  const tools = useQuery(api.tools.listForMembers, { category: category || undefined });
+  const [q, setQ] = useState("");
+  const tools = useQuery(api.tools.listForMembers, { category: category || undefined, q: q || undefined });
   return (
     <section className="space-y-4">
+      <SearchBox onSearch={setQ} placeholder="Search names and descriptions" />
       <CategoryFilter value={category} onChange={setCategory} />
       {tools === undefined ? (
         <p className="text-stone-500">Loading…</p>
       ) : tools.length === 0 ? (
-        <p className="text-stone-500">Nothing here yet.</p>
+        <p className="text-stone-500">{q ? `Nothing matches “${q}”.` : "Nothing here yet."}</p>
       ) : (
         <ul className="grid gap-3 sm:grid-cols-2">
           {tools.map((t) => (

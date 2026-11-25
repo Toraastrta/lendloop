@@ -29,10 +29,16 @@ export default defineSchema({
     description: v.string(),
     // Re-encoded JPEG, checked server-side for metadata (convex/lib/photo.ts).
     photoId: v.optional(v.id("_storage")),
+    // name + description, for the members' search. Kept in sync by create/update.
+    searchText: v.optional(v.string()),
   })
     .index("by_owner", ["ownerId"])
     .index("by_category", ["category"])
-    .index("by_photo", ["photoId"]),
+    .index("by_photo", ["photoId"])
+    // Public search: name only, since descriptions are members-only and a
+    // description match would leak their content to signed-out visitors.
+    .searchIndex("search_name", { searchField: "name", filterFields: ["category"] })
+    .searchIndex("search_text", { searchField: "searchText", filterFields: ["category"] }),
 
   loans: defineTable({
     toolId: v.id("tools"),

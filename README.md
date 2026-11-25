@@ -27,6 +27,7 @@ I want to be precise about what I actually ran.
 | Duplicate prevention / idempotent write-back / retries / dead letter | 8 `convex-test` tests (`convex/idempotency.test.ts`) | Passing |
 | Fixes from an independent code review | 6 regression tests (`convex/review-fixes.test.ts`), see [Review follow-up](#review-follow-up) | Passing |
 | Listing photos: metadata stripped and checked | 9 tests (`convex/photos.test.ts`). In the browser: a JPEG carrying GPS coordinates and an orientation tag was listed through the real form; the stored file has no EXIF/APP1 segment and no GPS data, and is rotated per the tag (400×300 → 300×400). The same file sent straight to the API, skipping the browser, was refused with `PHOTO_HAS_METADATA` and deleted | Passing / done manually |
+| Search | 5 tests (`convex/search.test.ts`), including that the public search can't match description text (it fails if the public query is pointed at descriptions). In the browser: a word only in a description finds the tool when signed in and nothing on the public page; a word in the name finds it on both | Passing / done manually |
 | Problems found by using the app (beyond the brief) | 9 tests (`convex/beyond-brief.test.ts`) plus the browser and Mailpit checks in [Beyond the brief](#beyond-the-brief-problems-found-by-using-it) | Passing / done manually |
 | Convex → n8n notification, end to end | Local Convex backend + n8n + Mailpit in Docker: a real loan request produced a signed webhook, n8n verified it and Mailpit received the email | Done manually |
 | n8n rejects unsigned, tampered and stale webhooks; drops a replayed event | `curl`/Node requests against the running n8n: 401, 401, 401, and `{"skipped":true}` with no second email | Done manually |
@@ -238,6 +239,7 @@ Remaining gaps, stated honestly:
 ## Data minimization
 
 - **Public page:** tool name and category only. No owner, description or availability. A test asserts the exact keys returned.
+- **Search:** Convex full-text search, server-side. The public search index covers names only: if it covered descriptions, a signed-out visitor could learn what descriptions say by trying words and watching which tools come back. Members search `searchText` (name + description), kept in sync by `create`/`update`; listings created before search existed are filled by `npx convex run tools:backfillSearchText` (idempotent).
 - **Signed-in catalog:** adds condition, description, photo and a Trusted Lender badge, but still not who owns the tool. The other party's first name only appears once you are part of a loan.
 - **Users table:** first name and email from Clerk, role, Trusted Lender flag. No phone, address or full profile. Email is never returned to other users; it is only read server-side to address emails.
 - **Webhook payload to n8n:** event id and type, tool name, dates, status, and *only the recipient* (role, first name, email). The other party's identity, user ids and the tool description are not sent; a test checks the borrower's email is absent from a lender notification.
@@ -250,7 +252,7 @@ Remaining gaps, stated honestly:
 ## Tests
 
 ```bash
-npm test          # 52 tests, Vitest + convex-test (edge-runtime)
+npm test          # 57 tests, Vitest + convex-test (edge-runtime)
 npm run typecheck
 npm run lint
 ```

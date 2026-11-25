@@ -1,18 +1,39 @@
 import { ConvexError, v } from "convex/values";
-import { mutation, query } from "./_generated/server";
+import { internalMutation, mutation, query, type QueryCtx } from "./_generated/server";
 import { currentUser, forbidden, requireUser } from "./lib/auth";
 import { checkCategory, cleanText, todayUtc } from "./lib/validate";
 import { setLoanStatus } from "./loans";
 import { deletePhoto } from "./photos";
 
+const MAX_QUERY = 80;
+
+/** Catalog lookup: full-text search when there is a query, otherwise newest
+ *  first. `field` decides what the search may look at (see schema). */
+async function findTools(ctx: QueryCtx, field: "name" | "searchText", q: string | undefined, category: string | undefined) {
+  const text = (q ?? "").trim().slice(0, MAX_QUERY);
+  if (text) {
+    const index = field === "name" ? "search_name" : "search_text";
+    return await ctx.db
+      .query("tools")
+      .withSearchIndex(index, (s) => {
+        const base = field === "name" ? s.search("name", text) : s.search("searchText", text);
+        return category ? base.eq("category", category) : base;
+      })
+      .take(50);
+  }
+  return category
+    ? await ctx.db.query("tools").withIndex("by_category", (x) => x.eq("category", category)).take(200)
+    : await ctx.db.query("tools").order("desc").take(200);
+}
+
+const searchText = (t: { name: string; description: string }) => `${t.name} ${t.description}`;
+
 /** Public, unauthenticated catalog. Returns name + category only:
- *  no owner id, no owner name, no description. */
+ *  no owner id, no owner name, no description. Search matches names only. */
 export const listPublic = query({
-  args: { category: v.optional(v.string()) },
-  handler: async (ctx, { category }) => {
-    const tools = category
-      ? await ctx.db.query("tools").withIndex("by_category", (q) => q.eq("category", category)).take(200)
-      : await ctx.db.query("tools").order("desc").take(200);
+  args: { category: v.optional(v.string()), q: v.optional(v.string()) },
+  handler: async (ctx, { category, q }) => {
+    const tools = await findTools(ctx, "name", q, category);
     return tools.map((t) => ({ _id: t._id, name: t.name, category: t.category }));
   },
 });
@@ -20,13 +41,12 @@ export const listPublic = query({
 /** Signed-in catalog: adds condition/description and a Trusted Lender
  *  badge, but still not the owner's identity. */
 export const listForMembers = query({
-  args: { category: v.optional(v.string()) },
-  handler: async (ctx, { category }) => {
+  args: { category: v.optional(v.string()), q: v.optional(v.string()) },
+  handler: async (ctx, { category, q }) => {
     const me = await currentUser(ctx);
     if (!me) return [];
-    const tools = category
-      ? await ctx.db.query("tools").withIndex("by_category", (q) => q.eq("category", category)).take(200)
-      : await ctx.db.query("tools").order("desc").take(200);
+    // Members may search descriptions too.
+    const tools = await findTools(ctx, "searchText", q, category);
     return await Promise.all(
       tools.map(async (t) => {
         const owner = await ctx.db.get(t.ownerId);
@@ -77,7 +97,8 @@ export const create = mutation({
   args: toolFields,
   handler: async (ctx, args) => {
     const me = await requireUser(ctx);
-    return await ctx.db.insert("tools", { ownerId: me._id, ...clean(args) });
+    const fields = clean(args);
+    return await ctx.db.insert("tools", { ownerId: me._id, ...fields, searchText: searchText(fields) });
   },
 });
 
@@ -89,7 +110,8 @@ export const update = mutation({
     if (!tool) throw new ConvexError("NOT_FOUND");
     // Editing is owner-only; admins may delete but not rewrite listings.
     if (tool.ownerId !== me._id) forbidden();
-    await ctx.db.patch(toolId, clean(rest));
+    const fields = clean(rest);
+    await ctx.db.patch(toolId, { ...fields, searchText: searchText(fields) });
   },
 });
 
@@ -115,5 +137,21 @@ export const remove = mutation({
     }
     await deletePhoto(ctx, tool.photoId);
     await ctx.db.delete(toolId);
+  },
+});
+
+/** One-off migration for listings created before search existed:
+ *  npx convex run tools:backfillSearchText */
+export const backfillSearchText = internalMutation({
+  args: {},
+  handler: async (ctx) => {
+    let updated = 0;
+    for await (const t of ctx.db.query("tools")) {
+      if (t.searchText === undefined) {
+        await ctx.db.patch(t._id, { searchText: searchText(t) });
+        updated++;
+      }
+    }
+    return updated;
   },
 });
