@@ -37,7 +37,7 @@ I want to be precise about what I actually ran, because some parts need accounts
 
 ```
  Browser (Next.js, client components)
-   │  Clerk session ──► Clerk JWT (template "convex")
+   │  Clerk session token (aud "convex", Convex integration)
    ▼
  Convex ── queries/mutations: every one checks identity + role
    │
