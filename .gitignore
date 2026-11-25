@@ -39,3 +39,10 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# local Convex backend data (anonymous deployment)
+.convex/
+# Clerk keyless artifacts (keyless is disabled, but never commit them)
+.clerk/
+# n8n local env with secrets
+n8n/.env

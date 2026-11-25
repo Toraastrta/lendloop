@@ -1,0 +1,149 @@
+import { ConvexError, v, type Infer } from "convex/values";
+import type { Doc, Id } from "./_generated/dataModel";
+import { mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
+import { currentUser, forbidden, requireAdmin, requireUser } from "./lib/auth";
+import { checkLoanDates, overlaps } from "./lib/validate";
+import { enqueueLoanEvent } from "./notifications";
+import { loanStatus } from "./schema";
+
+type LoanStatus = Infer<typeof loanStatus>;
+
+/** Allowed transitions. Anything else is rejected server-side. */
+const TRANSITIONS: Record<LoanStatus, LoanStatus[]> = {
+  pending: ["approved", "rejected"],
+  approved: ["returned"],
+  rejected: [],
+  returned: [],
+};
+
+export async function setLoanStatus(ctx: MutationCtx, loan: Doc<"loans">, next: LoanStatus) {
+  if (!TRANSITIONS[loan.status].includes(next)) throw new ConvexError("INVALID_TRANSITION");
+  await ctx.db.patch(loan._id, { status: next, updatedAt: Date.now() });
+  await enqueueLoanEvent(ctx, { ...loan, status: next }, `loan.${next}`);
+}
+
+export const request = mutation({
+  args: { toolId: v.id("tools"), startDate: v.string(), endDate: v.string() },
+  handler: async (ctx, { toolId, startDate, endDate }) => {
+    const me = await requireUser(ctx);
+    const tool = await ctx.db.get(toolId);
+    if (!tool) throw new ConvexError("NOT_FOUND");
+    if (tool.ownerId === me._id) throw new ConvexError("CANNOT_BORROW_OWN_TOOL");
+    checkLoanDates(startDate, endDate);
+
+    // One open request per borrower per tool (prevents double-click dupes).
+    const existing = await ctx.db.query("loans").withIndex("by_tool", (q) => q.eq("toolId", toolId)).take(500);
+    if (existing.some((l) => l.borrowerId === me._id && l.status === "pending")) {
+      throw new ConvexError("ALREADY_REQUESTED");
+    }
+    if (existing.some((l) => l.status === "approved" && overlaps(l.startDate, l.endDate, startDate, endDate))) {
+      throw new ConvexError("DATES_UNAVAILABLE");
+    }
+
+    const loanId = await ctx.db.insert("loans", {
+      toolId,
+      toolName: tool.name,
+      borrowerId: me._id,
+      lenderId: tool.ownerId,
+      startDate,
+      endDate,
+      status: "pending",
+      updatedAt: Date.now(),
+    });
+    const loan = (await ctx.db.get(loanId))!;
+    await enqueueLoanEvent(ctx, loan, "loan.requested");
+    return loanId;
+  },
+});
+
+async function loadLoan(ctx: MutationCtx, loanId: Id<"loans">) {
+  const loan = await ctx.db.get(loanId);
+  if (!loan) throw new ConvexError("NOT_FOUND");
+  return loan;
+}
+
+/** Only the lender (tool owner) decides. Admins do not act on others' loans. */
+export const approve = mutation({
+  args: { loanId: v.id("loans") },
+  handler: async (ctx, { loanId }) => {
+    const me = await requireUser(ctx);
+    const loan = await loadLoan(ctx, loanId);
+    if (loan.lenderId !== me._id) forbidden();
+    const others = await ctx.db.query("loans").withIndex("by_tool", (q) => q.eq("toolId", loan.toolId)).take(500);
+    if (others.some((l) => l._id !== loan._id && l.status === "approved" && overlaps(l.startDate, l.endDate, loan.startDate, loan.endDate))) {
+      throw new ConvexError("DATES_UNAVAILABLE");
+    }
+    await setLoanStatus(ctx, loan, "approved");
+  },
+});
+
+export const reject = mutation({
+  args: { loanId: v.id("loans") },
+  handler: async (ctx, { loanId }) => {
+    const me = await requireUser(ctx);
+    const loan = await loadLoan(ctx, loanId);
+    if (loan.lenderId !== me._id) forbidden();
+    await setLoanStatus(ctx, loan, "rejected");
+  },
+});
+
+export const markReturned = mutation({
+  args: { loanId: v.id("loans") },
+  handler: async (ctx, { loanId }) => {
+    const me = await requireUser(ctx);
+    const loan = await loadLoan(ctx, loanId);
+    if (loan.lenderId !== me._id) forbidden();
+    await setLoanStatus(ctx, loan, "returned");
+  },
+});
+
+/** Shape returned to the UI. The counterpart is shown by first name only. */
+async function present(ctx: QueryCtx, loan: Doc<"loans">, viewer: "borrower" | "lender" | "admin") {
+  const events = await ctx.db
+    .query("automationEvents")
+    .withIndex("by_loan", (q) => q.eq("loanId", loan._id))
+    .order("desc")
+    .take(5);
+  const borrower = viewer !== "borrower" ? await ctx.db.get(loan.borrowerId) : null;
+  const lender = viewer !== "lender" ? await ctx.db.get(loan.lenderId) : null;
+  return {
+    _id: loan._id,
+    toolName: loan.toolName,
+    startDate: loan.startDate,
+    endDate: loan.endDate,
+    status: loan.status,
+    borrowerName: borrower?.name,
+    lenderName: lender?.name,
+    lenderTrusted: lender?.trustedLender,
+    automation: events.map((e) => ({ kind: e.kind, at: e.at })),
+  };
+}
+
+export const myRequests = query({
+  args: {},
+  handler: async (ctx) => {
+    const me = await currentUser(ctx);
+    if (!me) return [];
+    const loans = await ctx.db.query("loans").withIndex("by_borrower", (q) => q.eq("borrowerId", me._id)).order("desc").take(200);
+    return await Promise.all(loans.map((l) => present(ctx, l, "borrower")));
+  },
+});
+
+export const incoming = query({
+  args: {},
+  handler: async (ctx) => {
+    const me = await currentUser(ctx);
+    if (!me) return [];
+    const loans = await ctx.db.query("loans").withIndex("by_lender", (q) => q.eq("lenderId", me._id)).order("desc").take(200);
+    return await Promise.all(loans.map((l) => present(ctx, l, "lender")));
+  },
+});
+
+export const adminListAll = query({
+  args: {},
+  handler: async (ctx) => {
+    await requireAdmin(ctx);
+    const loans = await ctx.db.query("loans").order("desc").take(500);
+    return await Promise.all(loans.map((l) => present(ctx, l, "admin")));
+  },
+});
