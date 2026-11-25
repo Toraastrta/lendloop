@@ -111,3 +111,57 @@ describe("users.me tells the UI whether emails can reach you", () => {
     expect(JSON.stringify(me)).not.toContain("@");
   });
 });
+
+describe("loan detail dialog data", () => {
+  it("is visible to borrower, lender and admin only, with the same name hiding as the lists", async () => {
+    const { t, alice, bob, carol, toolId } = await setup();
+    const loanId = await bob.mutation(api.loans.request, { toolId, startDate: iso(START + DAY), endDate: iso(START + 2 * DAY) });
+
+    await expect(carol.query(api.loans.detail, { loanId })).rejects.toThrow(/FORBIDDEN/);
+    await expect(t.query(api.loans.detail, { loanId })).rejects.toThrow(/UNAUTHENTICATED/);
+
+    const asBorrower = await bob.query(api.loans.detail, { loanId });
+    expect(asBorrower.viewer).toBe("borrower");
+    expect(asBorrower.lenderName).toBeUndefined(); // hidden while pending
+    expect(asBorrower.tool).toMatchObject({ category: "Power tools", condition: "OK" });
+
+    const asLender = await alice.query(api.loans.detail, { loanId });
+    expect(asLender).toMatchObject({ viewer: "lender", borrowerName: "Bob" });
+    expect(asLender.history.map((e) => e.kind)).toEqual([]); // delivery is scheduled, not yet run
+
+    await alice.mutation(api.loans.approve, { loanId });
+    expect((await bob.query(api.loans.detail, { loanId })).lenderName).toBe("Alice");
+
+    // Admin sees it; no email addresses or automation error text in the payload.
+    await t.run(async (ctx) => {
+      const c = await ctx.db.query("users").withIndex("by_token", (q) => q.eq("tokenIdentifier", "test|carol")).unique();
+      await ctx.db.patch(c!._id, { role: "admin" });
+    });
+    const asAdmin = await carol.query(api.loans.detail, { loanId });
+    expect(asAdmin.viewer).toBe("admin");
+    expect(JSON.stringify(asAdmin)).not.toContain("@");
+    expect(JSON.stringify(asAdmin)).not.toContain("detail");
+  });
+
+  it("says when the listing has been removed", async () => {
+    const { alice, bob, toolId } = await setup();
+    const loanId = await bob.mutation(api.loans.request, { toolId, startDate: iso(START + DAY), endDate: iso(START + 2 * DAY) });
+    await alice.mutation(api.tools.remove, { toolId });
+    expect((await bob.query(api.loans.detail, { loanId })).tool).toBeNull();
+  });
+});
+
+describe("detail history says which notification each line is", () => {
+  it("labels events from the key, flags missing email", async () => {
+    const { t, alice, bob, toolId } = await setup();
+    const loanId = await bob.mutation(api.loans.request, { toolId, startDate: iso(START + DAY), endDate: iso(START + 2 * DAY) });
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    await alice.mutation(api.loans.approve, { loanId });
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    const h = (await alice.query(api.loans.detail, { loanId })).history;
+    expect(h.map((e) => [e.kind, e.event, e.noEmail])).toEqual([
+      ["notification_sent", "loan.approved", false],
+      ["notification_sent", "loan.requested", false],
+    ]);
+  });
+});

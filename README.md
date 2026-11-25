@@ -26,7 +26,7 @@ I want to be precise about what I actually ran.
 | HMAC signing/verification | 9 unit tests (`convex/lib/hmac.test.ts`), including a cross-check against Node's `createHmac` (the algorithm the n8n Code nodes use) | Passing |
 | Duplicate prevention / idempotent write-back / retries / dead letter | 8 `convex-test` tests (`convex/idempotency.test.ts`) | Passing |
 | Fixes from an independent code review | 6 regression tests (`convex/review-fixes.test.ts`), see [Review follow-up](#review-follow-up) | Passing |
-| Problems found by using the app (beyond the brief) | 5 tests (`convex/beyond-brief.test.ts`) plus the browser and Mailpit checks in [Beyond the brief](#beyond-the-brief-problems-found-by-using-it) | Passing / done manually |
+| Problems found by using the app (beyond the brief) | 8 tests (`convex/beyond-brief.test.ts`) plus the browser and Mailpit checks in [Beyond the brief](#beyond-the-brief-problems-found-by-using-it) | Passing / done manually |
 | Convex → n8n notification, end to end | Local Convex backend + n8n + Mailpit in Docker: a real loan request produced a signed webhook, n8n verified it and Mailpit received the email | Done manually |
 | n8n rejects unsigned, tampered and stale webhooks; drops a replayed event | `curl`/Node requests against the running n8n: 401, 401, 401, and `{"skipped":true}` with no second email | Done manually |
 | Daily overdue workflow, end to end | Ran the workflow (manual trigger via `n8n execute`): fetched overdue loans from Convex, emailed the borrower, wrote `reminder_sent` back; a second run sent nothing | Done manually |
@@ -247,7 +247,7 @@ Remaining gaps, stated honestly:
 ## Tests
 
 ```bash
-npm test          # 39 tests, Vitest + convex-test (edge-runtime)
+npm test          # 42 tests, Vitest + convex-test (edge-runtime)
 npm run typecheck
 npm run lint
 ```
@@ -257,7 +257,7 @@ npm run lint
 - `convex/idempotency.test.ts`: duplicate pending request; overlapping approvals; write-back retried through the real signed HTTP endpoint (one row); reminded loans not re-listed, failed ones re-listed; unsigned / stale / wrong-purpose requests rejected and write nothing; 503 when the secret is unset; outbound payload is signed and minimal and recorded once; retry → dead letter → admin retry.
 
 - `convex/review-fixes.test.ts`: expired request can't be approved; deleting a listing cancels future approved loans; no-email recipient recorded as failed, nothing sent; stuck outbox row re-queued; lender name hidden until approval; first name only.
-- `convex/beyond-brief.test.ts`: borrower withdraws a pending request (lender notified, borrower can request again); only the borrower, only while pending; approving declines overlapping pending requests with reason `dates_taken`; a deleted listing's decline carries `listing_removed`, a lender's own decline carries no reason; `users.me` exposes `hasEmail`, never the address.
+- `convex/beyond-brief.test.ts`: borrower withdraws a pending request (lender notified, borrower can request again); only the borrower, only while pending; approving declines overlapping pending requests with reason `dates_taken`; a deleted listing's decline carries `listing_removed`, a lender's own decline carries no reason; `users.me` exposes `hasEmail`, never the address; `loans.detail` is visible to borrower, lender and admin only, hides the lender until approval, returns no emails or error text, and labels each notification from its key.
 
 I also checked the tests can fail: removing the lender check in `loans.approve` makes the authorization test fail, and removing the overlapping-request decline makes its test fail.
 
@@ -272,6 +272,8 @@ Driving the app end to end (two users, real emails in Mailpit) turned up problem
 | When a listing was deleted, the borrower's email just said "declined" | The decline carries `reason: "listing_removed"`; the email says the listing was removed and the booking is cancelled | Test; email checked in Mailpit |
 | A user without an email address got "Notification failed" in the history but was never told why | Dashboard banner: no email, so no notifications; how to add one. `users.me` returns `hasEmail`, not the address | Test only (my test account has an email) |
 | Nothing stopped a double click on Approve/Decline from sending the mutation twice; the second would fail with "That action isn't available" (found by reading the code, not observed) | Buttons are disabled while an action is in flight | Code review and type check; not observed visually (the mutation is too fast to catch) |
+
+**Loan detail dialog.** Clicking a loan in *My requests*, *Incoming requests* or *Admin* opens a dialog (native `<dialog>`: Esc and backdrop close it, focus moves in and back) with dates, length and where today falls ("starts in 25 days", "overdue by 2 days"), both parties as far as the viewer may see them, the tool's category, condition and description (or "listing removed"), the full automation history with what each notification was and who it went to, and the same action buttons. The data comes from a separate `loans.detail` query fetched only while the dialog is open, with the same visibility rules as the lists. Automation error text is not returned, since SMTP errors can quote addresses. Building it surfaced two more issues, both fixed: the history showed identical "Notification sent" lines with no way to tell them apart, and a request starting today was labelled "start date has passed". Checked with tests and in the browser through the DOM (the in-app browser's screenshots don't capture the top layer that `showModal()` uses, so I read the rendered dialog, focus and open state instead of looking at a picture).
 
 The decline reason is an optional field in the webhook payload (no personal data). Older n8n templates ignore it and send the generic text, so the change is backward compatible.
 

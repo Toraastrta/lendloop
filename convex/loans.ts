@@ -176,6 +176,44 @@ export const incoming = query({
   },
 });
 
+/** Everything the detail dialog shows, for one loan. Same visibility rules as
+ *  the lists: borrower, lender or admin only, and the lender's name is
+ *  hidden from the borrower until approval. Automation `detail` text is not
+ *  returned (error messages can quote email addresses). */
+export const detail = query({
+  args: { loanId: v.id("loans") },
+  handler: async (ctx, { loanId }) => {
+    const me = await requireUser(ctx);
+    const loan = await ctx.db.get(loanId);
+    if (!loan) throw new ConvexError("NOT_FOUND");
+    const viewer =
+      loan.borrowerId === me._id ? "borrower" : loan.lenderId === me._id ? "lender" : me.role === "admin" ? "admin" : null;
+    if (!viewer) forbidden();
+    const base = await present(ctx, loan, viewer);
+    const history = await ctx.db
+      .query("automationEvents")
+      .withIndex("by_loan", (q) => q.eq("loanId", loan._id))
+      .order("desc")
+      .take(20);
+    const tool = await ctx.db.get(loan.toolId);
+    return {
+      ...base,
+      viewer,
+      requestedAt: loan._creationTime,
+      updatedAt: loan.updatedAt,
+      tool: tool ? { category: tool.category, condition: tool.condition, description: tool.description } : null,
+      history: history.map((e) => ({
+        kind: e.kind,
+        at: e.at,
+        // Which notification it was, read from our own key format
+        // (notify[-noemail|-failed]:<loanId>:<type>), never from free text.
+        event: /^notify(?:-noemail|-failed)?:[^:]+:(loan\.[a-z]+)/.exec(e.idempotencyKey)?.[1] ?? null,
+        noEmail: e.idempotencyKey.startsWith("notify-noemail:"),
+      })),
+    };
+  },
+});
+
 export const adminListAll = query({
   args: {},
   handler: async (ctx) => {

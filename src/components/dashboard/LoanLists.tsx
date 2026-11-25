@@ -9,13 +9,7 @@ import { AUTOMATION_LABELS, errorMessage, timeAgo } from "@/lib/format";
 
 export type Loan = FunctionReturnType<typeof api.loans.myRequests>[number];
 
-const STATUS_STYLE: Record<string, string> = {
-  pending: "bg-stone-100 text-stone-700",
-  approved: "bg-emerald-100 text-emerald-800",
-  rejected: "bg-red-100 text-red-800",
-  returned: "bg-sky-100 text-sky-800",
-  cancelled: "bg-stone-100 text-stone-500",
-};
+import { LoanDetailDialog, STATUS_STYLE } from "./LoanDetailDialog";
 
 /** Runs a loan mutation once: the row's buttons are disabled while it is in flight. */
 function useLoanAction() {
@@ -44,25 +38,34 @@ export function isOverdue(loan: Loan) {
 
 export function LoanRow({ loan, who, children }: { loan: Loan; who: string; children?: React.ReactNode }) {
   const last = loan.automation[0];
+  const [open, setOpen] = useState(false);
   return (
     <li className="flex flex-wrap items-center justify-between gap-3 p-4">
-      <div className="space-y-1">
-        <p className="font-medium">
+      {/* The summary opens the detail dialog; action buttons stay separate so they aren't nested in it. */}
+      <button
+        type="button"
+        onClick={() => setOpen(true)}
+        aria-haspopup="dialog"
+        className="-m-2 flex-1 space-y-1 rounded-md p-2 text-left hover:bg-stone-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-700"
+      >
+        <span className="block font-medium">
           {loan.toolName}{" "}
           <span className={`ml-1 rounded-full px-2 py-0.5 text-xs font-medium ${STATUS_STYLE[loan.status]}`}>{loan.status}</span>
           {isOverdue(loan) && <span className="ml-1 rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800">overdue</span>}
-        </p>
-        <p className="text-sm text-stone-500">
+        </span>
+        <span className="block text-sm text-stone-500">
           {loan.startDate} → {loan.endDate}
           {who && ` · ${who}`}
-        </p>
+        </span>
         {last && (
-          <p className="text-xs text-stone-400" title={new Date(last.at).toLocaleString()}>
+          <span className="block text-xs text-stone-400" title={new Date(last.at).toLocaleString()}>
             {AUTOMATION_LABELS[last.kind] ?? last.kind} {timeAgo(last.at)}
-          </p>
+          </span>
         )}
-      </div>
+        <span className="block text-xs font-medium text-emerald-800">View details →</span>
+      </button>
       {children && <div className="flex gap-2">{children}</div>}
+      <LoanDetailDialog loanId={loan._id} open={open} onClose={() => setOpen(false)} actions={children} />
     </li>
   );
 }
