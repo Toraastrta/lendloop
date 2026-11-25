@@ -46,3 +46,6 @@ next-env.d.ts
 .clerk/
 # n8n local env with secrets
 n8n/.env
+# local preview config for Claude Code
+.claude/
+!.env.example

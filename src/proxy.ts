@@ -1,12 +1,10 @@
-import { clerkMiddleware, createRouteMatcher } from "@clerk/nextjs/server";
+import { clerkMiddleware } from "@clerk/nextjs/server";
 
-// Optimistic gate only: it redirects signed-out visitors away from the
-// dashboard. Real authorization is enforced in every Convex function.
-const isProtected = createRouteMatcher(["/dashboard(.*)"]);
-
-export default clerkMiddleware(async (auth, req) => {
-  if (isProtected(req)) await auth.protect();
-});
+// Clerk needs its middleware to read the session on each request.
+// There is deliberately no path-based protection here (Clerk deprecates
+// createRouteMatcher): the dashboard renders nothing useful without a
+// session, and every Convex function checks identity and role itself.
+export default clerkMiddleware();
 
 export const config = {
   matcher: [

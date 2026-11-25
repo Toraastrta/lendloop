@@ -13,6 +13,8 @@ const eslintConfig = defineConfig([
     "build/**",
     "next-env.d.ts",
     "convex/_generated/**",
+    // n8n Code-node bodies (top-level return/await), not ES modules.
+    "n8n/src/**",
   ]),
 ]);
 

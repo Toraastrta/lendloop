@@ -1,0 +1,319 @@
+{
+  "id": "LendLoopLoanEvt1",
+  "name": "LendLoop - Loan event notifications",
+  "active": false,
+  "nodes": [
+    {
+      "id": "00000000-0000-4000-8000-000000000001",
+      "name": "Loan event webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        300
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "lendloop-loan-events",
+        "responseMode": "responseNode",
+        "options": {
+          "rawBody": true
+        }
+      },
+      "webhookId": "6a1f3c2e-0000-4000-8000-00000000e001"
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000002",
+      "name": "Verify signature",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        480,
+        300
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Verifies the HMAC signature Convex puts on every loan event.\n// Signed string: \"v1:loan-event:<unixSeconds>:<rawBody>\" (see convex/lib/hmac.ts).\n// The secret comes from the container environment, never from this file.\nconst crypto = require('crypto');\nconst MAX_SKEW_SECONDS = 300;\n\nconst item = $input.first();\nconst headers = item.json.headers || {};\nconst secret = $env.LENDLOOP_CONVEX_TO_N8N_SECRET;\nconst reject = (reason) => [{ json: { valid: false, reason } }];\n\n// Use the exact bytes that were signed, not a re-serialised JSON object.\nlet raw = '';\nif (item.binary && item.binary.data) {\n  raw = (await this.helpers.getBinaryDataBuffer(0, 'data')).toString('utf8');\n}\n\nif (!secret) return reject('missing_secret'); // fail closed\nconst ts = String(headers['x-lendloop-timestamp'] || '');\nconst sig = String(headers['x-lendloop-signature'] || '');\nif (!/^\\d{1,12}$/.test(ts) || !sig) return reject('missing_headers');\nif (Math.abs(Math.floor(Date.now() / 1000) - Number(ts)) > MAX_SKEW_SECONDS) return reject('stale');\n\nconst m = /^v1=([0-9a-f]{64})$/i.exec(sig.trim());\nif (!m) return reject('bad_signature');\nconst expected = crypto.createHmac('sha256', secret).update(`v1:loan-event:${ts}:${raw}`).digest();\nconst given = Buffer.from(m[1], 'hex');\n// Constant-time comparison (both buffers are 32 bytes here).\nif (expected.length !== given.length || !crypto.timingSafeEqual(expected, given)) return reject('bad_signature');\n\nlet payload;\ntry {\n  payload = JSON.parse(raw);\n} catch (e) {\n  return reject('invalid_json');\n}\nreturn [{ json: { valid: true, payload } }];\n"
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000003",
+      "name": "Signature valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        720,
+        300
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-2",
+              "leftValue": "={{ $json.valid }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000004",
+      "name": "Reject 401",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        960,
+        300
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "{\"error\":\"unauthorized\"}",
+        "options": {
+          "responseCode": 401
+        }
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000005",
+      "name": "Prepare notification",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1200,
+        300
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Drops duplicate deliveries (Convex retries are at-least-once) and builds\n// the email. Seen event ids are kept for 24h in workflow static data.\nconst p = $input.first().json.payload;\nconst store = $getWorkflowStaticData('global');\nstore.seen = store.seen || {};\nconst now = Date.now();\nfor (const [id, at] of Object.entries(store.seen)) {\n  if (now - at > 24 * 3600 * 1000) delete store.seen[id];\n}\n\nconst appUrl = $env.LENDLOOP_APP_URL || 'http://localhost:3000';\nconst name = p.recipient.firstName;\nconst tool = p.loan.toolName;\nconst dates = `${p.loan.startDate} to ${p.loan.endDate}`;\nconst templates = {\n  'loan.requested': [`New request to borrow your ${tool}`, `Hi ${name},\\n\\nA neighbor would like to borrow your ${tool} from ${dates}.\\nApprove or decline it here: ${appUrl}/dashboard`],\n  'loan.approved': [`Your request for ${tool} was approved`, `Hi ${name},\\n\\nGood news: your request to borrow ${tool} (${dates}) was approved.\\nDetails: ${appUrl}/dashboard`],\n  'loan.rejected': [`Your request for ${tool} was declined`, `Hi ${name},\\n\\nYour request to borrow ${tool} (${dates}) was declined. You can look for another tool here: ${appUrl}`],\n  'loan.returned': [`Thanks for returning ${tool}`, `Hi ${name},\\n\\nThe lender marked ${tool} as returned. Thanks for sharing!`],\n};\nconst [subject, text] = templates[p.type] || [`LendLoop update for ${tool}`, `Hi ${name},\\n\\nThere is an update on ${tool}: ${p.loan.status}.`];\n\nreturn [{\n  json: {\n    eventId: p.eventId,\n    duplicate: Boolean(store.seen[p.eventId]),\n    sendable: Boolean(p.recipient && p.recipient.email),\n    to: p.recipient.email,\n    subject,\n    text,\n  },\n}];\n"
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000006",
+      "name": "Should send?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1440,
+        300
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-5",
+              "leftValue": "={{ !$json.duplicate && $json.sendable }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000007",
+      "name": "Ack duplicate/skip",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        1680,
+        300
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "{\"ok\":true,\"skipped\":true}",
+        "options": {
+          "responseCode": 200
+        }
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000008",
+      "name": "Send notification email",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        1920,
+        300
+      ],
+      "parameters": {
+        "fromEmail": "LendLoop <no-reply@lendloop.local>",
+        "toEmail": "={{ $json.to }}",
+        "subject": "={{ $json.subject }}",
+        "emailFormat": "text",
+        "text": "={{ $json.text }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "credentials": {
+        "smtp": {
+          "id": "LendLoopSmtp0001",
+          "name": "LendLoop SMTP"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000009",
+      "name": "Mark notified",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2160,
+        300
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Runs only after the email was accepted by SMTP. Recording the id here\n// (not earlier) means a failed send is retried on Convex's next attempt.\nconst { eventId } = $('Prepare notification').first().json;\nconst store = $getWorkflowStaticData('global');\nstore.seen = store.seen || {};\nstore.seen[eventId] = Date.now();\nreturn [{ json: { ok: true, eventId } }];\n"
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000010",
+      "name": "Ack 200",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        2400,
+        300
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "{\"ok\":true}",
+        "options": {
+          "responseCode": 200
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Loan event webhook": {
+      "main": [
+        [
+          {
+            "node": "Verify signature",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify signature": {
+      "main": [
+        [
+          {
+            "node": "Signature valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Signature valid?": {
+      "main": [
+        [
+          {
+            "node": "Prepare notification",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Reject 401",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare notification": {
+      "main": [
+        [
+          {
+            "node": "Should send?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Should send?": {
+      "main": [
+        [
+          {
+            "node": "Send notification email",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Ack duplicate/skip",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send notification email": {
+      "main": [
+        [
+          {
+            "node": "Mark notified",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark notified": {
+      "main": [
+        [
+          {
+            "node": "Ack 200",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "UTC",
+    "errorWorkflow": "LendLoopErrors01",
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "all",
+    "saveManualExecutions": false
+  },
+  "pinData": {},
+  "tags": []
+}
