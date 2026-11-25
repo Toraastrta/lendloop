@@ -8,6 +8,7 @@ import type { Id } from "../../../convex/_generated/dataModel";
 import { CATEGORIES } from "../../../convex/lib/validate";
 import { errorMessage } from "@/lib/format";
 import { usePhotoUpload } from "@/lib/photo-upload";
+import { KebabMenu } from "../KebabMenu";
 import { Modal } from "../Modal";
 import { ToolPhoto } from "../ToolPhoto";
 
@@ -33,7 +34,6 @@ export function MyListings({ onAdd }: { onAdd: () => void }) {
     }
   }
 
-  const action = "rounded-md border px-3 py-1 text-sm font-medium";
   return (
     <section className="space-y-6">
       {error && <p className="text-sm text-red-700">{error}</p>}
@@ -58,14 +58,13 @@ export function MyListings({ onAdd }: { onAdd: () => void }) {
                 </p>
                 {t.description && <p className="truncate text-sm text-stone-600">{t.description}</p>}
               </div>
-              <div className="flex gap-2">
-                <button type="button" onClick={() => setEditingId(t._id)} aria-haspopup="dialog" className={`${action} border-stone-300 bg-white`}>
-                  Edit
-                </button>
-                <button type="button" onClick={() => onRemove(t._id)} className={`${action} border-transparent text-red-700 hover:bg-red-50`}>
-                  Delete
-                </button>
-              </div>
+              <KebabMenu
+                label={`Actions for ${t.name}`}
+                items={[
+                  { label: "Edit", onSelect: () => setEditingId(t._id) },
+                  { label: "Delete", onSelect: () => onRemove(t._id), danger: true },
+                ]}
+              />
             </li>
           ))}
         </ul>
