@@ -61,3 +61,26 @@ describe("search", () => {
     expect(names(await bob.query(api.tools.listForMembers, { q: "japanese" }))).toEqual(["Old saw"]);
   });
 });
+
+describe("tools.detail (Browse dialog)", () => {
+  it("members only; no owner identity; booked dates without borrower names", async () => {
+    const { t, alice, bob, add } = await setup();
+    const toolId = await add("Tile cutter", "Hand tools", "Up to 60 cm");
+    await expect(t.query(api.tools.detail, { toolId })).rejects.toThrow(/UNAUTHENTICATED/);
+
+    const day = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10);
+    const carol = t.withIdentity({ tokenIdentifier: "test|carol", givenName: "Carol", email: "carol@example.test" });
+    await carol.mutation(api.users.store, {});
+    const booked = await carol.mutation(api.loans.request, { toolId, startDate: day(5), endDate: day(7) });
+    await alice.mutation(api.loans.approve, { loanId: booked });
+    await bob.mutation(api.loans.request, { toolId, startDate: day(10), endDate: day(11) }); // pending: not shown as booked
+
+    const d = await bob.query(api.tools.detail, { toolId });
+    expect(d).toMatchObject({ name: "Tile cutter", description: "Up to 60 cm", isMine: false, hasPendingRequest: true });
+    expect(d.booked).toEqual([{ startDate: day(5), endDate: day(7) }]);
+    const json = JSON.stringify(d);
+    for (const leak of ["Alice", "Carol", "ownerId", "borrower", "@"]) expect(json).not.toContain(leak);
+
+    expect((await alice.query(api.tools.detail, { toolId })).isMine).toBe(true);
+  });
+});

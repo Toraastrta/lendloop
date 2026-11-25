@@ -65,6 +65,37 @@ export const listForMembers = query({
   },
 });
 
+/** One listing for the Browse detail dialog (members only). Still no owner
+ *  identity. Booked dates are approved, not-yet-finished loans as date
+ *  ranges only, so borrowers can pick free dates; who borrows is not shown. */
+export const detail = query({
+  args: { toolId: v.id("tools") },
+  handler: async (ctx, { toolId }) => {
+    const me = await requireUser(ctx);
+    const t = await ctx.db.get(toolId);
+    if (!t) throw new ConvexError("NOT_FOUND");
+    const owner = await ctx.db.get(t.ownerId);
+    const today = todayUtc();
+    const loans = await ctx.db.query("loans").withIndex("by_tool", (q) => q.eq("toolId", toolId)).take(500);
+    const booked = loans
+      .filter((l) => l.status === "approved" && l.endDate >= today)
+      .map((l) => ({ startDate: l.startDate, endDate: l.endDate }))
+      .sort((a, b) => a.startDate.localeCompare(b.startDate));
+    return {
+      _id: t._id,
+      name: t.name,
+      category: t.category,
+      condition: t.condition,
+      description: t.description,
+      photoUrl: t.photoId ? await ctx.storage.getUrl(t.photoId) : null,
+      isMine: t.ownerId === me._id,
+      trustedLender: owner?.trustedLender ?? false,
+      booked,
+      hasPendingRequest: loans.some((l) => l.borrowerId === me._id && l.status === "pending"),
+    };
+  },
+});
+
 export const myListings = query({
   args: {},
   handler: async (ctx) => {
