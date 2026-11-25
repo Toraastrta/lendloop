@@ -17,7 +17,7 @@ A small neighborhood board for lending and borrowing tools: list a tool, request
 
 ## What was verified
 
-I want to be precise about what I actually ran, because some parts need accounts I did not create.
+I want to be precise about what I actually ran.
 
 | Area | How it was checked | Status |
 | --- | --- | --- |
@@ -30,7 +30,8 @@ I want to be precise about what I actually ran, because some parts need accounts
 | Daily overdue workflow, end to end | Ran the workflow (manual trigger via `n8n execute`): fetched overdue loans from Convex, emailed the borrower, wrote `reminder_sent` back; a second run sent nothing | Done manually |
 | Failure paths | n8n stopped → Convex recorded the error and the scheduled retry delivered it once n8n was back. Mailpit stopped → reminder recorded as `reminder_failed`, execution marked failed, the email node ran exactly once (no re-send); next run sent it. Malformed signed payload → error workflow emailed ops | Done manually |
 | `next build`, `tsc`, `eslint` | Run locally | Passing |
-| **The web UI with a real sign-in** | Needs a Clerk instance (publishable + secret key, Convex integration activated). I did not create one, so the pages were **not** rendered with a signed-in user. Without keys the app stops with Clerk's "keys are missing" error, as expected | **Not verified** |
+| The web UI with a real sign-in | Clerk development instance (Convex integration + `email`/`given_name` session claims), Google sign-in, local Convex, n8n and Mailpit. A second user was driven with `npx convex run --identity`. Checked in the browser: public page shows only name/category; sign-in creates a `user` row with first name and email from the token; listing a tool; category filter; requesting a tool; "My requests" hides the lender ("from a neighbor") until approval, then shows the first name live; "Incoming requests" approve / decline / mark returned; automation history lines ("Notification sent/failed"); approve/decline/request emails landing in Mailpit; a user without an email claim gets "Notification failed" instead of a false "sent"; Admin tab (after `users:setRole`) lists users, listings and loans, and toggling Trusted Lender shows the badge on that lender's tools without naming them | Done manually |
+| Admin actions in the UI other than Trusted Lender (deleting a listing from the Admin tab, retrying a failed delivery) | Covered by `convex-test` tests only, not clicked in the browser | **Not verified in UI** |
 | The 08:00 UTC schedule firing on its own, and the error workflow for a *scheduled* run | Only the manual/CLI run was exercised (n8n does not run error workflows for manual runs). The error workflow was verified on a webhook (production) execution | **Not verified** |
 
 ## Architecture
