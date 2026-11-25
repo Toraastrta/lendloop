@@ -72,10 +72,58 @@ export function LoanRow({ loan, who, children }: { loan: Loan; who: string; chil
   );
 }
 
+/** Status filters. "Overdue" is approved loans past their end date (they also count as Approved). */
+const STATUS_FILTERS: { id: string; label: string; match: (l: Loan) => boolean }[] = [
+  { id: "all", label: "All", match: () => true },
+  { id: "pending", label: "Pending", match: (l) => l.status === "pending" },
+  { id: "approved", label: "Approved", match: (l) => l.status === "approved" },
+  { id: "overdue", label: "Overdue", match: isOverdue },
+  { id: "returned", label: "Returned", match: (l) => l.status === "returned" },
+  { id: "rejected", label: "Declined", match: (l) => l.status === "rejected" },
+  { id: "cancelled", label: "Cancelled", match: (l) => l.status === "cancelled" },
+];
+
+function StatusFilter({ loans, value, onChange }: { loans: Loan[]; value: string; onChange: (v: string) => void }) {
+  return (
+    <div className="flex flex-wrap gap-2" role="group" aria-label="Filter by status">
+      {STATUS_FILTERS.map((f) => {
+        const count = loans.filter(f.match).length;
+        // Hide statuses with nothing in them, but never the one that is selected.
+        if (count === 0 && f.id !== "all" && f.id !== value) return null;
+        const on = value === f.id;
+        return (
+          <button
+            key={f.id}
+            type="button"
+            onClick={() => onChange(f.id)}
+            aria-pressed={on}
+            className={`rounded-full border px-3 py-1 text-sm transition-colors ${
+              on ? "border-emerald-700 bg-emerald-700 text-white" : "border-stone-300 bg-white hover:bg-stone-100"
+            }`}
+          >
+            {f.label} <span className={on ? "text-emerald-100" : "text-stone-400"}>{count}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 function List({ loans, empty, render }: { loans: Loan[] | undefined; empty: string; render: (l: Loan) => React.ReactNode }) {
+  const [filter, setFilter] = useState("all");
   if (loans === undefined) return <p className="text-stone-500">Loading…</p>;
   if (loans.length === 0) return <p className="text-stone-500">{empty}</p>;
-  return <ul className="divide-y divide-stone-200 overflow-hidden rounded-lg border border-stone-200 bg-white">{loans.map(render)}</ul>;
+  const shown = loans.filter((STATUS_FILTERS.find((f) => f.id === filter) ?? STATUS_FILTERS[0]).match);
+  return (
+    <div className="space-y-3">
+      <StatusFilter loans={loans} value={filter} onChange={setFilter} />
+      {shown.length === 0 ? (
+        <p className="text-stone-500">Nothing with this status.</p>
+      ) : (
+        <ul className="divide-y divide-stone-200 overflow-hidden rounded-lg border border-stone-200 bg-white">{shown.map(render)}</ul>
+      )}
+    </div>
+  );
 }
 
 export function MyRequests() {
