@@ -40,13 +40,15 @@ export function LoanRow({ loan, who, children }: { loan: Loan; who: string; chil
   const last = loan.automation[0];
   const [open, setOpen] = useState(false);
   return (
-    <li className="flex flex-wrap items-center justify-between gap-3 p-4">
-      {/* The summary opens the detail dialog; action buttons stay separate so they aren't nested in it. */}
+    <li className="relative flex flex-wrap items-center justify-between gap-3 p-4 hover:bg-stone-50">
+      {/* The whole card opens the detail dialog: the button's ::after covers the
+          card. Action buttons sit above it (relative z-10) so they stay clickable
+          without being nested inside another button. */}
       <button
         type="button"
         onClick={() => setOpen(true)}
         aria-haspopup="dialog"
-        className="-m-2 flex-1 space-y-1 rounded-md p-2 text-left hover:bg-stone-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-700"
+        className="flex-1 cursor-pointer space-y-1 text-left after:absolute after:inset-0 focus-visible:outline-none focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-emerald-700"
       >
         <span className="block font-medium">
           {loan.toolName}{" "}
@@ -64,7 +66,7 @@ export function LoanRow({ loan, who, children }: { loan: Loan; who: string; chil
         )}
         <span className="block text-xs font-medium text-emerald-800">View details →</span>
       </button>
-      {children && <div className="flex gap-2">{children}</div>}
+      {children && <div className="relative z-10 flex gap-2">{children}</div>}
       <LoanDetailDialog loanId={loan._id} open={open} onClose={() => setOpen(false)} actions={children} />
     </li>
   );
@@ -73,7 +75,7 @@ export function LoanRow({ loan, who, children }: { loan: Loan; who: string; chil
 function List({ loans, empty, render }: { loans: Loan[] | undefined; empty: string; render: (l: Loan) => React.ReactNode }) {
   if (loans === undefined) return <p className="text-stone-500">Loading…</p>;
   if (loans.length === 0) return <p className="text-stone-500">{empty}</p>;
-  return <ul className="divide-y divide-stone-200 rounded-lg border border-stone-200 bg-white">{loans.map(render)}</ul>;
+  return <ul className="divide-y divide-stone-200 overflow-hidden rounded-lg border border-stone-200 bg-white">{loans.map(render)}</ul>;
 }
 
 export function MyRequests() {

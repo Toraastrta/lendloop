@@ -91,7 +91,7 @@ export function AdminPanel() {
         {loans === undefined ? null : loans.length === 0 ? (
           <p className="text-sm text-stone-500">No loans yet.</p>
         ) : (
-          <ul className="divide-y divide-stone-200 rounded-lg border border-stone-200 bg-white">
+          <ul className="divide-y divide-stone-200 overflow-hidden rounded-lg border border-stone-200 bg-white">
             {loans.map((l) => (
               <LoanRow key={l._id} loan={l} who={`${l.borrowerName} borrowing from ${l.lenderName}`} />
             ))}

@@ -31,7 +31,62 @@ function timing(start: string, end: string, status: string) {
     else if (today <= toUtc(end)) when = status === "approved" ? "in progress" : "start date has passed";
     else when = status === "approved" ? `overdue by ${plural(Math.round((today - toUtc(end)) / DAY), "day")}` : "dates have passed";
   }
-  return { length: plural(length, "day"), when };
+  // How far through the loan today is (0..1), for the bar between the dates.
+  const progress =
+    status === "returned" ? 1 : status === "approved" ? Math.min(1, Math.max(0, (today - toUtc(start) + DAY) / (length * DAY))) : 0;
+  return { length: plural(length, "day"), when, progress, overdue: when.startsWith("overdue") };
+}
+
+const fmt = (opts: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat("en-US", { timeZone: "UTC", ...opts });
+const MONTH = fmt({ month: "short" });
+const WEEKDAY = fmt({ weekday: "short" });
+const YEAR = fmt({ year: "numeric" });
+
+/** A calendar-page style tile: month, big day number, weekday. */
+function DateTile({ date, label }: { date: string; label: string }) {
+  const d = new Date(toUtc(date));
+  const otherYear = YEAR.format(d) !== YEAR.format(new Date());
+  return (
+    <div className="flex flex-col items-center gap-1">
+      <span className="text-xs font-medium uppercase tracking-wide text-stone-500">{label}</span>
+      <time
+        dateTime={date}
+        className="flex w-16 flex-col items-center overflow-hidden rounded-lg border border-stone-200 bg-white shadow-sm"
+      >
+        <span className="w-full bg-emerald-700 py-0.5 text-center text-[11px] font-semibold uppercase text-white">
+          {MONTH.format(d)}
+          {otherYear && ` ${YEAR.format(d)}`}
+        </span>
+        <span className="pt-1 text-2xl font-semibold leading-none text-stone-900">{d.getUTCDate()}</span>
+        <span className="pb-1 text-xs text-stone-500">{WEEKDAY.format(d)}</span>
+      </time>
+    </div>
+  );
+}
+
+/** Start tile → bar with the length → end tile, and where today falls. */
+function DateRange({ start, end, status }: { start: string; end: string; status: string }) {
+  const t = timing(start, end, status);
+  const fill = t.overdue ? "bg-amber-500" : "bg-emerald-600";
+  return (
+    <div className="rounded-lg bg-stone-50 p-4">
+      <div className="flex items-end gap-3">
+        <DateTile date={start} label="From" />
+        <div className="flex flex-1 flex-col items-center gap-1.5 pb-5">
+          <span className="text-sm font-medium text-stone-700">{t.length}</span>
+          <div className="relative h-1.5 w-full overflow-hidden rounded-full bg-stone-200">
+            <div className={`absolute inset-y-0 left-0 rounded-full ${fill}`} style={{ width: `${(t.overdue ? 1 : t.progress) * 100}%` }} />
+          </div>
+        </div>
+        <DateTile date={end} label="Until" />
+      </div>
+      {t.when && (
+        <p className={`mt-3 text-center text-sm font-medium ${t.overdue ? "text-amber-800" : "text-stone-600"}`}>
+          {t.when.charAt(0).toUpperCase() + t.when.slice(1)}
+        </p>
+      )}
+    </div>
+  );
 }
 
 const EVENT_LABELS: Record<string, string> = {
@@ -109,8 +164,7 @@ export function LoanDetailDialog({
 type Detail = NonNullable<ReturnType<typeof useQuery<typeof api.loans.detail>>>;
 
 function DetailBody({ loan, actions }: { loan: Detail; actions?: React.ReactNode }) {
-  const t = timing(loan.startDate, loan.endDate, loan.status);
-  const overdue = t.when.startsWith("overdue");
+  const overdue = timing(loan.startDate, loan.endDate, loan.status).overdue;
   const lender =
     loan.viewer === "lender"
       ? "You"
@@ -128,14 +182,9 @@ function DetailBody({ loan, actions }: { loan: Detail; actions?: React.ReactNode
         <p className="text-sm text-stone-600">{STATUS_HELP[loan.status]}</p>
       </div>
 
-      <dl className="grid grid-cols-2 gap-4 rounded-lg bg-stone-50 p-4">
-        <Field label="Dates">
-          {loan.startDate} → {loan.endDate}
-        </Field>
-        <Field label="Length">
-          {t.length}
-          {t.when && <span className={overdue ? "text-amber-800" : "text-stone-500"}> · {t.when}</span>}
-        </Field>
+      <DateRange start={loan.startDate} end={loan.endDate} status={loan.status} />
+
+      <dl className="grid grid-cols-2 gap-4 px-1">
         <Field label="Borrower">{borrower}</Field>
         <Field label="Lender">{lender}</Field>
         <Field label="Requested">
