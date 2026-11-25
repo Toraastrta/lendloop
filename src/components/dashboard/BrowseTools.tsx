@@ -21,9 +21,9 @@ export function BrowseTools() {
       ) : (
         <ul className="grid gap-3 sm:grid-cols-2">
           {tools.map((t) => (
-            <li key={t._id} className="overflow-hidden rounded-lg border border-stone-200 bg-white">
-              <ToolPhoto url={t.photoUrl} name={t.name} category={t.category} className="aspect-[4/3] w-full" />
-              <div className="space-y-2 p-4">
+            <li key={t._id} className="flex gap-4 rounded-lg border border-stone-200 bg-white p-4">
+              <ToolPhoto url={t.photoUrl} name={t.name} category={t.category} className="h-16 w-20 shrink-0 rounded-md" />
+              <div className="min-w-0 flex-1 space-y-2">
                 <div className="flex items-start justify-between gap-2">
                   <div>
                     <p className="font-medium">{t.name}</p>

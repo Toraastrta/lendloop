@@ -200,13 +200,15 @@ function DetailBody({ loan, actions }: { loan: Detail; actions?: React.ReactNode
         <h3 className="text-sm font-semibold">Tool</h3>
         {loan.tool ? (
           <>
-            {loan.tool.photoUrl && (
-              <ToolPhoto url={loan.tool.photoUrl} name={loan.toolName} category={loan.tool.category} className="mb-2 aspect-[4/3] w-full rounded-lg" />
-            )}
-            <p className="text-sm text-stone-600">
-              {loan.tool.category} · {loan.tool.condition}
-            </p>
-            {loan.tool.description && <p className="whitespace-pre-line text-sm text-stone-800">{loan.tool.description}</p>}
+            <div className="flex gap-3">
+              <ToolPhoto url={loan.tool.photoUrl} name={loan.toolName} category={loan.tool.category} className="h-16 w-20 shrink-0 rounded-md" />
+              <div className="min-w-0 space-y-1">
+                <p className="text-sm text-stone-600">
+                  {loan.tool.category} · {loan.tool.condition}
+                </p>
+                {loan.tool.description && <p className="whitespace-pre-line text-sm text-stone-800">{loan.tool.description}</p>}
+              </div>
+            </div>
           </>
         ) : (
           <p className="text-sm text-stone-500">This listing has been removed.</p>
