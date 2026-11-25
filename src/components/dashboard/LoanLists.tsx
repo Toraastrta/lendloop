@@ -109,7 +109,7 @@ function StatusFilter({ loans, value, onChange }: { loans: Loan[]; value: string
   );
 }
 
-function List({ loans, empty, render }: { loans: Loan[] | undefined; empty: string; render: (l: Loan) => React.ReactNode }) {
+export function List({ loans, empty, render }: { loans: Loan[] | undefined; empty: string; render: (l: Loan) => React.ReactNode }) {
   const [filter, setFilter] = useState("all");
   if (loans === undefined) return <p className="text-stone-500">Loading…</p>;
   if (loans.length === 0) return <p className="text-stone-500">{empty}</p>;
