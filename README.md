@@ -309,7 +309,7 @@ Documented instead of fixed (see "Remaining gaps" and "What I would change for p
 A second context-free review covered the UI work (dialogs, photos, search, filters, admin tabs, range calendar). Fixed:
 
 - Deleting a listing while someone had its Browse dialog open crashed the whole dashboard (`tools.detail` threw `NOT_FOUND`). It now returns `null` and the dialog says the listing is gone; reproduced before and after in the browser. A dashboard `error.tsx` now catches any other query that throws, instead of a blank page.
-- An error from Approve / Decline / Cancel pressed inside a loan dialog was shown only on the list behind the modal. The dialog now shows it too.
+- An error from Approve / Decline / Cancel pressed inside a loan dialog was shown only on the list behind the modal. The dialog now shows it too, and only in the dialog of the loan that failed. Checked in the browser by approving a request whose dates overlapped an approved loan (`DATES_UNAVAILABLE`).
 - With a status filter on, acting in a dialog made the loan leave the filter, which unmounted the row and its open dialog. The open loan now stays listed until its dialog is closed.
 - Selecting text in a form field and releasing the mouse over the backdrop closed the dialog and lost what was typed. Only a press that starts and ends on the backdrop closes it now.
 - The orphaned-photo cron looked at the oldest 200 files only, so once more than 200 attached photos were older than an orphan, it never reached it. It now pages through storage, each page scheduling the next.
