@@ -5,6 +5,7 @@ import { useEffect, useRef } from "react";
 import { api } from "../../../convex/_generated/api";
 import type { Id } from "../../../convex/_generated/dataModel";
 import { AUTOMATION_LABELS, timeAgo } from "@/lib/format";
+import { useBackdropClose } from "../Modal";
 import { ToolPhoto } from "../ToolPhoto";
 
 export const STATUS_STYLE: Record<string, string> = {
@@ -127,6 +128,7 @@ export function LoanDetailDialog({
   actions?: React.ReactNode;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const backdrop = useBackdropClose(onClose);
   // Only fetched while the dialog is open.
   const loan = useQuery(api.loans.detail, open ? { loanId } : "skip");
 
@@ -142,7 +144,7 @@ export function LoanDetailDialog({
       ref={ref}
       onClose={onClose}
       // Click on the backdrop (the dialog element itself, outside the panel) closes it.
-      onClick={(e) => e.target === e.currentTarget && onClose()}
+      {...backdrop}
       aria-labelledby={`loan-${loanId}-title`}
       className="m-auto w-[min(32rem,calc(100vw-2rem))] rounded-xl border border-stone-200 p-0 shadow-xl backdrop:bg-stone-900/40"
     >

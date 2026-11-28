@@ -1,6 +1,6 @@
 import { ConvexError, v } from "convex/values";
 import { internalMutation, mutation, query, type QueryCtx } from "./_generated/server";
-import { currentUser, forbidden, requireUser } from "./lib/auth";
+import { currentUser, forbidden, requireAdmin, requireUser } from "./lib/auth";
 import { checkCategory, cleanText, todayUtc } from "./lib/validate";
 import { setLoanStatus } from "./loans";
 import { deletePhoto } from "./photos";
@@ -73,7 +73,9 @@ export const detail = query({
   handler: async (ctx, { toolId }) => {
     const me = await requireUser(ctx);
     const t = await ctx.db.get(toolId);
-    if (!t) throw new ConvexError("NOT_FOUND");
+    // Null, not an error: the listing can be deleted while someone has the
+    // dialog open, and a throwing query would take the whole page down.
+    if (!t) return null;
     const owner = await ctx.db.get(t.ownerId);
     const today = todayUtc();
     const loans = await ctx.db.query("loans").withIndex("by_tool", (q) => q.eq("toolId", toolId)).take(500);
@@ -93,6 +95,25 @@ export const detail = query({
       booked,
       hasPendingRequest: loans.some((l) => l.borrowerId === me._id && l.status === "pending"),
     };
+  },
+});
+
+/** Admin moderation list. Separate from the public query so the admin view
+ *  is not tied to what signed-out visitors may see, and shows whose listing
+ *  it is. Newest first. */
+export const adminListAll = query({
+  args: {},
+  handler: async (ctx) => {
+    await requireAdmin(ctx);
+    const tools = await ctx.db.query("tools").order("desc").take(500);
+    return await Promise.all(
+      tools.map(async (t) => ({
+        _id: t._id,
+        name: t.name,
+        category: t.category,
+        ownerName: (await ctx.db.get(t.ownerId))?.name ?? "deleted user",
+      })),
+    );
   },
 });
 

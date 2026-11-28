@@ -30,6 +30,12 @@ export function ToolDetailBody({ toolId, onRequested }: { toolId: Id<"tools">; o
   const [busy, setBusy] = useState(false);
 
   if (tool === undefined) return <p className="p-5 text-stone-500">Loading…</p>;
+  if (tool === null)
+    return (
+      <p id="tool-detail-title" className="p-5 text-stone-600">
+        This listing is no longer available.
+      </p>
+    );
 
   async function submit() {
     if (!range?.from || !range.to) return;

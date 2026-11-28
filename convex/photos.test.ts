@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { inspectJpeg, MAX_PHOTO_BYTES } from "./lib/photo";
-import { ORPHAN_AFTER_MS } from "./photos";
+import { ORPHAN_AFTER_MS, ORPHAN_PAGE_SIZE } from "./photos";
 import schema from "./schema";
 import { modules } from "./test.setup";
 
@@ -127,5 +127,23 @@ describe("cleanupOrphans", () => {
     expect(await fileExists(orphan)).toBe(false);
     expect(await fileExists(attached)).toBe(true);
     expect(await fileExists(recent)).toBe(true);
+  });
+
+  it("reaches orphans behind more than a page of attached photos", async () => {
+    const { t, toolId, upload, fileExists } = await setup();
+    // More attached files than one page, all older than the orphan.
+    const ids: Id<"_storage">[] = [];
+    for (let i = 0; i < ORPHAN_PAGE_SIZE + 5; i++) ids.push(await upload(jpeg(JFIF)));
+    await t.run(async (ctx) => {
+      const tool = (await ctx.db.get(toolId))!;
+      for (const photoId of ids) await ctx.db.insert("tools", { ...tool, _id: undefined, _creationTime: undefined, photoId } as never);
+    });
+    const orphan = await upload(jpeg(JFIF));
+    vi.advanceTimersByTime(ORPHAN_AFTER_MS + 1000);
+
+    expect(await t.mutation(internal.photos.cleanupOrphans, {})).toBe(0); // first page: all attached
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    expect(await fileExists(orphan)).toBe(false);
+    expect(await fileExists(ids[0])).toBe(true);
   });
 });

@@ -75,12 +75,31 @@ describe("tools.detail (Browse dialog)", () => {
     await alice.mutation(api.loans.approve, { loanId: booked });
     await bob.mutation(api.loans.request, { toolId, startDate: day(10), endDate: day(11) }); // pending: not shown as booked
 
-    const d = await bob.query(api.tools.detail, { toolId });
+    const d = (await bob.query(api.tools.detail, { toolId }))!;
     expect(d).toMatchObject({ name: "Tile cutter", description: "Up to 60 cm", isMine: false, hasPendingRequest: true });
     expect(d.booked).toEqual([{ startDate: day(5), endDate: day(7) }]);
     const json = JSON.stringify(d);
     for (const leak of ["Alice", "Carol", "ownerId", "borrower", "@"]) expect(json).not.toContain(leak);
 
-    expect((await alice.query(api.tools.detail, { toolId })).isMine).toBe(true);
+    expect((await alice.query(api.tools.detail, { toolId }))!.isMine).toBe(true);
+  });
+
+  it("admin listing list is admin-only and names the owner", async () => {
+    const { t, bob } = await setup();
+    await expect(bob.query(api.tools.adminListAll, {})).rejects.toThrow(/FORBIDDEN/);
+    await t.run(async (ctx) => {
+      const u = (await ctx.db.query("users").collect()).find((x) => x.name === "Bob")!;
+      await ctx.db.patch(u._id, { role: "admin" });
+    });
+    const rows = await bob.query(api.tools.adminListAll, {});
+    expect(rows).toHaveLength(3);
+    expect(rows.every((r) => r.ownerName === "Alice")).toBe(true);
+  });
+
+  it("returns null (does not throw) once the listing is deleted", async () => {
+    const { alice, bob, add } = await setup();
+    const toolId = await add("Short-lived", "Other");
+    await alice.mutation(api.tools.remove, { toolId });
+    expect(await bob.query(api.tools.detail, { toolId })).toBeNull();
   });
 });

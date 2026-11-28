@@ -253,7 +253,7 @@ Remaining gaps, stated honestly:
 ## Tests
 
 ```bash
-npm test          # 58 tests, Vitest + convex-test (edge-runtime)
+npm test          # 61 tests, Vitest + convex-test (edge-runtime)
 npm run typecheck
 npm run lint
 ```
@@ -305,6 +305,17 @@ After building, the code was reviewed by a separate agent with no prior context.
 Fixed: approving a request after its dates had passed; no-email notifications shown as "sent"; outbox rows that could stay `pending` forever; webhook timeout shorter than n8n's handling time; reminder node retry that would re-send every reminder; write-back body cap too small for 500 results; deleted listings leaving future approved loans active; dashboard stuck on "Loading…" if account setup failed; lender identity visible on pending requests; full name stored when `given_name` is absent; email addresses in alert messages; byte-accurate body size check.
 
 Documented instead of fixed (see "Remaining gaps" and "What I would change for production"): replay of the overdue query within the window, overlapping daily runs, static-data dedup races, the 500-loan cap, `skippedNoEmail` not alerted, limited isolation of the two secrets, UTC dates in the UI.
+
+A second context-free review covered the UI work (dialogs, photos, search, filters, admin tabs, range calendar). Fixed:
+
+- Deleting a listing while someone had its Browse dialog open crashed the whole dashboard (`tools.detail` threw `NOT_FOUND`). It now returns `null` and the dialog says the listing is gone; reproduced before and after in the browser. A dashboard `error.tsx` now catches any other query that throws, instead of a blank page.
+- An error from Approve / Decline / Cancel pressed inside a loan dialog was shown only on the list behind the modal. The dialog now shows it too.
+- With a status filter on, acting in a dialog made the loan leave the filter, which unmounted the row and its open dialog. The open loan now stays listed until its dialog is closed.
+- Selecting text in a form field and releasing the mouse over the backdrop closed the dialog and lost what was typed. Only a press that starts and ends on the backdrop closes it now.
+- The orphaned-photo cron looked at the oldest 200 files only, so once more than 200 attached photos were older than an orphan, it never reached it. It now pages through storage, each page scheduling the next.
+- Admin *Listings* used the public query (name and category, 200 rows). It now has its own admin-only query that also names the owner.
+
+Checked and found fine: the calendar and the server agree on "today" (UTC), the 60-night limit, inclusive end dates and overlap; an 80-character, 26-word search returns results instead of an error. Left as is: list caps (`take(200/500)`, search results capped at 50) are the same pagination item as above, and an admin who borrows sees the borrower's view of their own loan in the dialog (stricter than the admin list, nothing leaks).
 
 ## Note on tooling
 

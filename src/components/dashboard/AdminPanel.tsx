@@ -11,7 +11,7 @@ type Section = "loans" | "listings" | "users" | "failed";
 export function AdminPanel() {
   const loans = useQuery(api.loans.adminListAll);
   const users = useQuery(api.users.adminList);
-  const tools = useQuery(api.tools.listPublic, {});
+  const tools = useQuery(api.tools.adminListAll);
   const failed = useQuery(api.notifications.adminFailedDeliveries);
   const setTrusted = useMutation(api.users.setTrustedLender);
   const removeTool = useMutation(api.tools.remove);
@@ -81,7 +81,7 @@ export function AdminPanel() {
             {tools?.map((t) => (
               <li key={t._id} className="flex items-center justify-between p-3 text-sm">
                 <span>
-                  {t.name} <span className="text-stone-400">· {t.category}</span>
+                  {t.name} <span className="text-stone-400">· {t.category} · by {t.ownerName}</span>
                 </span>
                 <button
                   type="button"

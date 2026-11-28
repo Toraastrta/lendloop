@@ -87,22 +87,33 @@ export async function deletePhoto(ctx: MutationCtx, photoId: Id<"_storage"> | un
 
 export const ORPHAN_AFTER_MS = 60 * 60_000;
 
+export const ORPHAN_PAGE_SIZE = 200;
+
 /** Uploads that were never attached (closed tab, rejected later) are deleted
  *  after an hour. Storage holds listing photos only, so "not referenced by a
- *  listing" means orphaned. */
+ *  listing" means orphaned. Files are walked oldest first one page at a time;
+ *  each page schedules the next, so attached photos piling up at the front
+ *  can't hide newer orphans behind them. Returns the count for this page. */
 export const cleanupOrphans = internalMutation({
-  args: {},
-  handler: async (ctx) => {
+  args: { cursor: v.optional(v.string()) },
+  handler: async (ctx, { cursor }) => {
     const cutoff = Date.now() - ORPHAN_AFTER_MS;
-    const files = await ctx.db.system.query("_storage").order("asc").take(200);
+    const page = await ctx.db.system.query("_storage").order("asc").paginate({ cursor: cursor ?? null, numItems: ORPHAN_PAGE_SIZE });
     let deleted = 0;
-    for (const f of files) {
-      if (f._creationTime > cutoff) break;
+    let reachedRecent = false;
+    for (const f of page.page) {
+      if (f._creationTime > cutoff) {
+        reachedRecent = true;
+        break;
+      }
       const used = await ctx.db.query("tools").withIndex("by_photo", (q) => q.eq("photoId", f._id)).first();
       if (!used) {
         await ctx.storage.delete(f._id);
         deleted++;
       }
+    }
+    if (!reachedRecent && !page.isDone) {
+      await ctx.scheduler.runAfter(0, internal.photos.cleanupOrphans, { cursor: page.continueCursor });
     }
     if (deleted) console.log(`[photos] deleted ${deleted} unattached uploads`);
     return deleted;
