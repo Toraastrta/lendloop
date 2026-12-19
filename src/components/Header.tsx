@@ -20,7 +20,7 @@ export function Header() {
           <Show when="signed-out">
             <SignInButton mode="modal">
               <button type="button" className="rounded-md bg-emerald-700 px-3 py-1.5 text-sm font-medium text-white hover:bg-emerald-800">
-                Sign in
+                Sign in to lend or borrow
               </button>
             </SignInButton>
           </Show>

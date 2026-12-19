@@ -54,7 +54,12 @@ export function BrowseTools() {
                   )}
                 </div>
                 <p className="text-sm text-stone-500">
-                  {t.category} · {t.condition}
+                  {t.category} · {t.condition} ·{" "}
+                  {t.availability === "on_loan" ? (
+                    <span className="font-medium text-amber-800">On loan</span>
+                  ) : (
+                    <span className="font-medium text-emerald-800">Available</span>
+                  )}
                 </p>
                 {t.description && <p className="line-clamp-2 text-sm text-stone-700">{t.description}</p>}
                 <p className="text-xs font-medium text-emerald-800">{t.isMine ? "Your listing" : "View details & request →"}</p>

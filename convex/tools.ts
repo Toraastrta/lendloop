@@ -1,7 +1,7 @@
 import { ConvexError, v } from "convex/values";
 import { internalMutation, mutation, query, type QueryCtx } from "./_generated/server";
 import { currentUser, forbidden, requireAdmin, requireUser } from "./lib/auth";
-import { checkCategory, cleanText, todayUtc } from "./lib/validate";
+import { busyUntil, checkCategory, cleanText, OPEN_ENDED, todayUtc } from "./lib/validate";
 import { setLoanStatus } from "./loans";
 import { deletePhoto } from "./photos";
 
@@ -47,9 +47,14 @@ export const listForMembers = query({
     if (!me) return [];
     // Members may search descriptions too.
     const tools = await findTools(ctx, "searchText", q, category);
+    const today = todayUtc();
     return await Promise.all(
       tools.map(async (t) => {
         const owner = await ctx.db.get(t.ownerId);
+        const loans = await ctx.db.query("loans").withIndex("by_tool", (q) => q.eq("toolId", t._id)).take(500);
+        // On loan today: an approved loan has started and is not returned
+        // (an overdue loan counts until the lender marks it returned).
+        const onLoan = loans.some((l) => l.status === "approved" && l.startDate <= today);
         return {
           _id: t._id,
           name: t.name,
@@ -59,6 +64,7 @@ export const listForMembers = query({
           photoUrl: t.photoId ? await ctx.storage.getUrl(t.photoId) : null,
           isMine: t.ownerId === me._id,
           trustedLender: owner?.trustedLender ?? false,
+          availability: onLoan ? ("on_loan" as const) : ("available" as const),
         };
       }),
     );
@@ -66,7 +72,7 @@ export const listForMembers = query({
 });
 
 /** One listing for the Browse detail dialog (members only). Still no owner
- *  identity. Booked dates are approved, not-yet-finished loans as date
+ *  identity. Booked dates are approved loans not yet returned, as date
  *  ranges only, so borrowers can pick free dates; who borrows is not shown. */
 export const detail = query({
   args: { toolId: v.id("tools") },
@@ -80,8 +86,9 @@ export const detail = query({
     const today = todayUtc();
     const loans = await ctx.db.query("loans").withIndex("by_tool", (q) => q.eq("toolId", toolId)).take(500);
     const booked = loans
-      .filter((l) => l.status === "approved" && l.endDate >= today)
-      .map((l) => ({ startDate: l.startDate, endDate: l.endDate }))
+      .filter((l) => l.status === "approved" && busyUntil(l, today) >= today)
+      // An overdue loan keeps the tool until it is returned: open-ended.
+      .map((l) => ({ startDate: l.startDate, endDate: busyUntil(l, today), untilReturned: busyUntil(l, today) === OPEN_ENDED }))
       .sort((a, b) => a.startDate.localeCompare(b.startDate));
     return {
       _id: t._id,

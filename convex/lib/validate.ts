@@ -4,6 +4,8 @@ export const CATEGORIES = [
   "Power tools",
   "Hand tools",
   "Garden",
+  "Kitchen",
+  "Camping",
   "Ladders",
   "Cleaning",
   "Other",
@@ -46,4 +48,16 @@ export function checkLoanDates(startDate: string, endDate: string, now = Date.no
 
 export function overlaps(aStart: string, aEnd: string, bStart: string, bEnd: string) {
   return aStart <= bEnd && bStart <= aEnd;
+}
+
+/** Last day an approved loan keeps the tool. A loan past its end date and
+ *  not marked returned still has the tool, so it is busy until it is returned. */
+export function busyUntil(loan: { endDate: string }, today: string) {
+  return loan.endDate < today ? OPEN_ENDED : loan.endDate;
+}
+export const OPEN_ENDED = "9999-12-31";
+
+/** Does this loan keep the tool busy on any day from start to end? */
+export function blocksDates(loan: { status: string; startDate: string; endDate: string }, start: string, end: string, today: string) {
+  return loan.status === "approved" && overlaps(loan.startDate, busyUntil(loan, today), start, end);
 }

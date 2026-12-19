@@ -77,7 +77,7 @@ describe("tools.detail (Browse dialog)", () => {
 
     const d = (await bob.query(api.tools.detail, { toolId }))!;
     expect(d).toMatchObject({ name: "Tile cutter", description: "Up to 60 cm", isMine: false, hasPendingRequest: true });
-    expect(d.booked).toEqual([{ startDate: day(5), endDate: day(7) }]);
+    expect(d.booked).toEqual([{ startDate: day(5), endDate: day(7), untilReturned: false }]);
     const json = JSON.stringify(d);
     for (const leak of ["Alice", "Carol", "ownerId", "borrower", "@"]) expect(json).not.toContain(leak);
 

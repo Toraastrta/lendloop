@@ -76,9 +76,9 @@ export function ToolDetailBody({ toolId, onRequested }: { toolId: Id<"tools">; o
         <section className="space-y-1">
           <h3 className="text-sm font-semibold">Already booked</h3>
           <ul className="flex flex-wrap gap-1.5">
-            {booked.map((b, i) => (
+            {tool.booked.map((b, i) => (
               <li key={i} className="rounded-full bg-stone-100 px-2 py-0.5 text-xs text-stone-600">
-                {SHORT.format(b.from)} – {SHORT.format(b.to)}
+                {b.untilReturned ? "On loan until returned" : `${SHORT.format(booked[i].from)} – ${SHORT.format(booked[i].to)}`}
               </li>
             ))}
           </ul>

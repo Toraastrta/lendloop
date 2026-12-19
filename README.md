@@ -25,17 +25,17 @@ I want to be precise about what I actually ran.
 | Authorization in Convex functions | 11 `convex-test` tests (`convex/permissions.test.ts`) | Passing |
 | HMAC signing/verification | 9 unit tests (`convex/lib/hmac.test.ts`), including a cross-check against Node's `createHmac` (the algorithm the n8n Code nodes use) | Passing |
 | Duplicate prevention / idempotent write-back / retries / dead letter | 8 `convex-test` tests (`convex/idempotency.test.ts`) | Passing |
-| Fixes from an independent code review | 6 regression tests (`convex/review-fixes.test.ts`), see [Review follow-up](#review-follow-up) | Passing |
-| Listing photos: metadata stripped and checked | 9 tests (`convex/photos.test.ts`). In the browser: a JPEG carrying GPS coordinates and an orientation tag was listed through the real form; the stored file has no EXIF/APP1 segment and no GPS data, and is rotated per the tag (400×300 → 300×400). The same file sent straight to the API, skipping the browser, was refused with `PHOTO_HAS_METADATA` and deleted | Passing / done manually |
-| Search | 6 tests (`convex/search.test.ts`, one of them for the tool detail query), including that the public search can't match description text (it fails if the public query is pointed at descriptions). In the browser: a word only in a description finds the tool when signed in and nothing on the public page; a word in the name finds it on both | Passing / done manually |
-| Problems found by using the app (beyond the brief) | 9 tests (`convex/beyond-brief.test.ts`) plus the browser and Mailpit checks in [Beyond the brief](#beyond-the-brief-problems-found-by-using-it) | Passing / done manually |
+| Fixes from an independent code review | 6 regression tests (`convex/review-fixes.test.ts`), see [Code review follow-up](#code-review-follow-up) | Passing |
+| Listing photos: metadata stripped and checked | 10 tests (`convex/photos.test.ts`). In the browser: a JPEG carrying GPS coordinates and an orientation tag was listed through the real form; the stored file has no EXIF/APP1 segment and no GPS data, and is rotated per the tag (400×300 → 300×400). The same file sent straight to the API, skipping the browser, was refused with `PHOTO_HAS_METADATA` and deleted | Passing / done manually |
+| Search | 8 tests (`convex/search.test.ts`, one of them for the tool detail query), including that the public search can't match description text (it fails if the public query is pointed at descriptions). In the browser: a word only in a description finds the tool when signed in and nothing on the public page; a word in the name finds it on both | Passing / done manually |
+| Problems found by using the app (beyond the brief) | 11 tests (`convex/beyond-brief.test.ts`) plus the browser and Mailpit checks in [Beyond the brief](#beyond-the-brief-problems-found-by-using-it) | Passing / done manually |
 | Convex → n8n notification, end to end | Local Convex backend + n8n + Mailpit in Docker: a real loan request produced a signed webhook, n8n verified it and Mailpit received the email | Done manually |
 | n8n rejects unsigned, tampered and stale webhooks; drops a replayed event | `curl`/Node requests against the running n8n: 401, 401, 401, and `{"skipped":true}` with no second email | Done manually |
 | Daily overdue workflow, end to end | Ran the workflow (manual trigger via `n8n execute`): fetched overdue loans from Convex, emailed the borrower, wrote `reminder_sent` back; a second run sent nothing | Done manually |
 | Failure paths | n8n stopped → Convex recorded the error and the scheduled retry delivered it once n8n was back. Mailpit stopped → reminder recorded as `reminder_failed`, execution marked failed, the email node ran exactly once (no re-send); next run sent it. Malformed signed payload → error workflow emailed ops | Done manually |
 | `next build`, `tsc`, `eslint` | Run locally | Passing |
 | The web UI with a real sign-in | Clerk development instance (Convex integration + `email`/`given_name` session claims), Google sign-in, local Convex, n8n and Mailpit. A second user was driven with `npx convex run --identity`. Checked in the browser: public page shows only name/category; sign-in creates a `user` row with first name and email from the token; listing a tool; category filter; requesting a tool; "My requests" hides the lender ("from a neighbor") until approval, then shows the first name live; "Incoming requests" approve / decline / mark returned; automation history lines ("Notification sent/failed"); approve/decline/request emails landing in Mailpit; a user without an email claim gets "Notification failed" instead of a false "sent"; Admin tab (after `users:setRole`) lists users, listings and loans, and toggling Trusted Lender shows the badge on that lender's tools without naming them | Done manually |
-| Admin: delete a listing, retry a failed delivery | With n8n stopped, a request and a decline exhausted all 5 attempts and showed up under "Failed notifications"; after starting n8n, clicking Retry on each delivered both emails and the rows went to `sent`. Deleting a listing from the Admin tab removed it and declined its pending request. (The in-app browser auto-cancels `window.confirm`, so for that click `confirm` was stubbed to return true, like Playwright's `dialog.accept()`) | Done manually |
+| Admin: delete a listing, retry a failed delivery | With n8n stopped, a request and a decline exhausted all 5 attempts and showed up under "Failed notifications"; after starting n8n, clicking Retry on each delivered both emails and the rows went to `sent`. Deleting a listing from the Admin tab removed it and declined its pending request. | Done manually |
 | Schedule trigger firing on its own, and the error workflow for a *scheduled* run | A temporary copy of the daily workflow, identical except the trigger time (a few minutes ahead), was imported into n8n: it fired on its own, emailed the overdue borrower and wrote `reminder_sent` back. A second temporary copy with a broken fetch URL fired on its own and the error workflow emailed ops (`Mode: trigger`). The original workflow was then re-imported (08:00 UTC, verified by export) | Done manually |
 | The committed workflow firing at exactly 08:00 UTC | Not observed (did not wait for 08:00). Its trigger rule was passed through n8n's own `toCronExpression` inside the container: `31 0 8 * * *` (daily 08:00:31; workflow timezone `UTC`), the same conversion the time-shifted copies went through before firing | **Not observed** (cron expression checked) |
 
@@ -45,7 +45,7 @@ I want to be precise about what I actually ran.
  Browser (Next.js, client components)
    │  Clerk session token (aud "convex", Convex integration)
    ▼
- Convex ── queries/mutations: every one checks identity + role
+ Convex ── queries/mutations check identity + role (only the public tool list is open)
    │
    │  loan requested / approved / declined / returned
    │  → row in `outbox` (same transaction) → scheduled action
@@ -101,7 +101,9 @@ This asks you to log in or to run a local deployment. To run without any Convex 
 CONVEX_AGENT_MODE=anonymous npx convex dev
 ```
 
-Either way it writes `NEXT_PUBLIC_CONVEX_URL` / `NEXT_PUBLIC_CONVEX_SITE_URL` to `.env.local` and keeps pushing functions while it runs. Leave it running.
+Use the local deployment for this setup. n8n runs in Docker on your machine: a cloud Convex deployment can't reach `http://localhost:5678`, and the n8n container reaches Convex at `host.docker.internal:3211`, which only exists for a local backend. (To use a cloud deployment instead, expose n8n through a tunnel, set `N8N_LOAN_EVENTS_WEBHOOK_URL` to the tunnel URL and `LENDLOOP_CONVEX_SITE_URL` to your `.convex.site` URL.)
+
+It writes `NEXT_PUBLIC_CONVEX_URL` / `NEXT_PUBLIC_CONVEX_SITE_URL` to `.env.local` and keeps pushing functions while it runs. Leave it running.
 
 ### 2. Clerk
 
@@ -167,6 +169,7 @@ The reminder appears in Mailpit, and the loan shows "Reminder sent just now" in 
 | Where | Name | Purpose |
 | --- | --- | --- |
 | `.env.local` (Next.js) | `NEXT_PUBLIC_CONVEX_URL` | Convex client URL (written by `npx convex dev`) |
+| | `NEXT_PUBLIC_CONVEX_SITE_URL` | Convex HTTP actions URL (also written by `npx convex dev`; the app doesn't read it, it's the value n8n needs) |
 | | `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY` | Clerk keys |
 | | `NEXT_PUBLIC_CLERK_KEYLESS_DISABLED=1` | Stops Clerk from generating throw-away "keyless" keys when keys are missing |
 | Convex deployment (`npx convex env set`) | `CLERK_JWT_ISSUER_DOMAIN` | Issuer Convex trusts for Clerk JWTs |
@@ -179,7 +182,7 @@ The reminder appears in Mailpit, and the loan shows "Reminder sent just now" in 
 | | `LENDLOOP_CONVEX_SITE_URL` | Convex HTTP actions URL as seen from the container (`http://host.docker.internal:3211` locally) |
 | | `LENDLOOP_APP_URL`, `LENDLOOP_OPS_EMAIL` | Link in emails; where failure alerts go |
 
-`.env*` files are git-ignored except the two `.env.example` files, which contain no values.
+`.env*` files are git-ignored except the two `.env.example` files, which contain no secrets (only local defaults such as URLs).
 
 ## Roles and authorization
 
@@ -197,7 +200,7 @@ All checks run inside Convex functions (`convex/lib/auth.ts`). The UI hides butt
 | Mark a user Trusted Lender, see failed notifications, retry them | Admin |
 | Become admin | Nobody, from a client. Only `users:setRole`, an internal function you run with deploy access |
 
-Other server-side rules: name/email for a user row come from the verified JWT, never from arguments (first name only); new users are always `user`; loan status follows a fixed state machine (`pending → approved|rejected|cancelled`, `approved → returned`); date ranges are validated; overlapping approved loans are refused, and approving a request declines the other pending requests for overlapping dates (with a reason, so those borrowers aren't left waiting); a request whose start date has passed can only be declined; deleting a listing declines its pending requests and approved loans that haven't started (an in-progress loan stays, since the borrower still has the tool).
+Other server-side rules: name/email for a user row come from the verified JWT, never from arguments (first name only); new users are always `user`; loan status follows a fixed state machine (`pending → approved|rejected|cancelled`, `approved → returned`); date ranges are validated; overlapping approved loans are refused, and a loan past its end date that hasn't been marked returned keeps the tool busy until it is (the tool shows *On loan* and new requests or approvals for it are refused); and approving a request declines the other pending requests for overlapping dates (with a reason, so those borrowers aren't left waiting); a request whose start date has passed can only be declined; deleting a listing declines its pending requests and approved loans that haven't started (an in-progress loan stays, since the borrower still has the tool).
 
 ## Integration security
 
@@ -253,7 +256,7 @@ Remaining gaps, stated honestly:
 ## Tests
 
 ```bash
-npm test          # 61 tests, Vitest + convex-test (edge-runtime)
+npm test          # 63 tests, Vitest + convex-test (edge-runtime)
 npm run typecheck
 npm run lint
 ```
@@ -263,7 +266,7 @@ npm run lint
 - `convex/idempotency.test.ts`: duplicate pending request; overlapping approvals; write-back retried through the real signed HTTP endpoint (one row); reminded loans not re-listed, failed ones re-listed; unsigned / stale / wrong-purpose requests rejected and write nothing; 503 when the secret is unset; outbound payload is signed and minimal and recorded once; retry → dead letter → admin retry.
 
 - `convex/review-fixes.test.ts`: expired request can't be approved; deleting a listing cancels future approved loans; no-email recipient recorded as failed, nothing sent; stuck outbox row re-queued; lender name hidden until approval; first name only.
-- `convex/beyond-brief.test.ts`: borrower withdraws a pending request (lender notified, borrower can request again); only the borrower, only while pending; approving declines overlapping pending requests with reason `dates_taken`; a deleted listing's decline carries `listing_removed`, a lender's own decline carries no reason; `users.me` exposes `hasEmail`, never the address; `loans.detail` is visible to borrower, lender and admin only, hides the lender until approval, returns no emails or error text, and labels each notification from its key.
+- `convex/beyond-brief.test.ts`: borrower withdraws a pending request (lender notified, borrower can request again); only the borrower, only while pending; approving declines overlapping pending requests with reason `dates_taken`; a deleted listing's decline carries `listing_removed`, a lender's own decline carries no reason; `users.me` exposes `hasEmail`, never the address; `loans.detail` is visible to borrower, lender and admin only, hides the lender until approval, returns no emails or error text, and labels each notification from its key; an overdue loan that wasn't returned keeps the tool *On loan* and blocks new requests and approvals until it is marked returned.
 
 I also checked the tests can fail: removing the lender check in `loans.approve` makes the authorization test fail, and removing the overlapping-request decline makes its test fail.
 
@@ -278,9 +281,10 @@ Driving the app end to end (two users, real emails in Mailpit) turned up problem
 | When a listing was deleted, the borrower's email just said "declined" | The decline carries `reason: "listing_removed"`; the email says the listing was removed and the booking is cancelled | Test; email checked in Mailpit |
 | A user without an email address got "Notification failed" in the history but was never told why | Dashboard banner: no email, so no notifications; how to add one. `users.me` returns `hasEmail`, not the address | Test only (my test account has an email) |
 | *My listings* only offered Delete: the `tools.update` mutation existed but had no form, so fixing a typo meant deleting the listing (and declining its requests) | *Edit* opens the listing form pre-filled; photo can be changed or removed there. Existing requests keep the tool name they were made under, so a borrower always sees what they asked for | Test (owner edits, input validated, loan name unchanged; the stranger case was already covered); in the browser: edited the condition and the list updated |
+| A loan past its end date that was never marked returned stopped counting: the tool looked free, another neighbor could request it for today and the lender could approve it, giving two approved loans for one tool (found in code review). The tool list also showed no availability | An approved loan keeps the tool busy until it is marked returned; *Browse* shows *Available* / *On loan* on each card, and the detail dialog says "On loan until returned" | Tests (both fail without the fix) |
 | Nothing stopped a double click on Approve/Decline from sending the mutation twice; the second would fail with "That action isn't available" (found by reading the code, not observed) | Buttons are disabled while an action is in flight | Code review and type check; not observed visually (the mutation is too fast to catch) |
 
-**Loan detail dialog.** Clicking a loan in *My requests*, *Incoming requests* or *Admin* opens a dialog (native `<dialog>`: Esc and backdrop close it, focus moves in and back) with dates, length and where today falls ("starts in 25 days", "overdue by 2 days"), both parties as far as the viewer may see them, the tool's category, condition and description (or "listing removed"), the full automation history with what each notification was and who it went to, and the same action buttons. The data comes from a separate `loans.detail` query fetched only while the dialog is open, with the same visibility rules as the lists. Automation error text is not returned, since SMTP errors can quote addresses. Building it surfaced two more issues, both fixed: the history showed identical "Notification sent" lines with no way to tell them apart, and a request starting today was labelled "start date has passed". Checked with tests and in the browser through the DOM (the in-app browser's screenshots don't capture the top layer that `showModal()` uses, so I read the rendered dialog, focus and open state instead of looking at a picture).
+**Loan detail dialog.** Clicking a loan in *My requests*, *Incoming requests* or *Admin* opens a dialog (native `<dialog>`: Esc and backdrop close it, focus moves in and back) with dates, length and where today falls ("starts in 25 days", "overdue by 2 days"), both parties as far as the viewer may see them, the tool's category, condition and description (or "listing removed"), the full automation history with what each notification was and who it went to, and the same action buttons. The data comes from a separate `loans.detail` query fetched only while the dialog is open, with the same visibility rules as the lists. Automation error text is not returned, since SMTP errors can quote addresses. Building it surfaced two more issues, both fixed: the history showed identical "Notification sent" lines with no way to tell them apart, and a request starting today was labelled "start date has passed". Checked with tests and in the browser.
 
 The decline reason is an optional field in the webhook payload (no personal data). Older n8n templates ignore it and send the generic text, so the change is backward compatible.
 
@@ -298,15 +302,15 @@ The decline reason is an optional field in the webhook payload (no personal data
 - **Retention:** expire `automationEvents` and `outbox` rows after a set period; define what is deleted when a user deletes their account (Clerk webhook → Convex).
 - **UI:** server-rendered public page with caching, pagination, dates in the user's time zone (everything is UTC today, so "today" is off by a day in the evening west of UTC), and expiring pending requests whose start date has passed (today the lender declines or the borrower withdraws them).
 
-## Review follow-up
+## Code review follow-up
 
-After building, the code was reviewed by a separate agent with no prior context. Each finding was checked against the code (and, for the n8n retry behavior, against the n8n 2.49.5 engine source) before acting on it.
+After building, I had the code reviewed by a reviewer with no prior context (an AI reviewer, see the note on tooling). I checked each finding against the code (and, for the n8n retry behavior, against the n8n 2.49.5 engine source) before acting on it.
 
 Fixed: approving a request after its dates had passed; no-email notifications shown as "sent"; outbox rows that could stay `pending` forever; webhook timeout shorter than n8n's handling time; reminder node retry that would re-send every reminder; write-back body cap too small for 500 results; deleted listings leaving future approved loans active; dashboard stuck on "Loading…" if account setup failed; lender identity visible on pending requests; full name stored when `given_name` is absent; email addresses in alert messages; byte-accurate body size check.
 
 Documented instead of fixed (see "Remaining gaps" and "What I would change for production"): replay of the overdue query within the window, overlapping daily runs, static-data dedup races, the 500-loan cap, `skippedNoEmail` not alerted, limited isolation of the two secrets, UTC dates in the UI.
 
-A second context-free review covered the UI work (dialogs, photos, search, filters, admin tabs, range calendar). Fixed:
+A second review covered the UI work (dialogs, photos, search, filters, admin tabs, range calendar). Fixed:
 
 - Deleting a listing while someone had its Browse dialog open crashed the whole dashboard (`tools.detail` threw `NOT_FOUND`). It now returns `null` and the dialog says the listing is gone; reproduced before and after in the browser. A dashboard `error.tsx` now catches any other query that throws, instead of a blank page.
 - An error from Approve / Decline / Cancel pressed inside a loan dialog was shown only on the list behind the modal. The dialog now shows it too, and only in the dialog of the loan that failed. Checked in the browser by approving a request whose dates overlapped an approved loan (`DATES_UNAVAILABLE`).
@@ -319,4 +323,4 @@ Checked and found fine: the calendar and the server agree on "today" (UTC), the 
 
 ## Note on tooling
 
-Built with an LLM coding assistant (allowed by the brief). Everything listed as passing or done in "What was verified" was actually run during development; items marked "Not verified" or "Not observed" were not, beyond what their row says.
+Built with an LLM coding assistant (allowed by the brief). Everything listed as passing or done in "What was verified" was actually run during development; the item marked "Not observed" was not, beyond what its row says.

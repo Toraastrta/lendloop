@@ -2,7 +2,7 @@ import { ConvexError, v, type Infer } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import { mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { currentUser, forbidden, requireAdmin, requireUser } from "./lib/auth";
-import { checkLoanDates, overlaps, todayUtc } from "./lib/validate";
+import { blocksDates, checkLoanDates, overlaps, todayUtc } from "./lib/validate";
 import { enqueueLoanEvent } from "./notifications";
 import { loanStatus } from "./schema";
 
@@ -49,7 +49,7 @@ export const request = mutation({
     if (existing.some((l) => l.borrowerId === me._id && l.status === "pending")) {
       throw new ConvexError("ALREADY_REQUESTED");
     }
-    if (existing.some((l) => l.status === "approved" && overlaps(l.startDate, l.endDate, startDate, endDate))) {
+    if (existing.some((l) => blocksDates(l, startDate, endDate, todayUtc()))) {
       throw new ConvexError("DATES_UNAVAILABLE");
     }
 
@@ -86,7 +86,7 @@ export const approve = mutation({
     // it would create a loan that is instantly "overdue".
     if (loan.status === "pending" && loan.startDate < todayUtc()) throw new ConvexError("REQUEST_EXPIRED");
     const others = await ctx.db.query("loans").withIndex("by_tool", (q) => q.eq("toolId", loan.toolId)).take(500);
-    if (others.some((l) => l._id !== loan._id && l.status === "approved" && overlaps(l.startDate, l.endDate, loan.startDate, loan.endDate))) {
+    if (others.some((l) => l._id !== loan._id && blocksDates(l, loan.startDate, loan.endDate, todayUtc()))) {
       throw new ConvexError("DATES_UNAVAILABLE");
     }
     await setLoanStatus(ctx, loan, "approved");

@@ -180,3 +180,42 @@ describe("editing a listing", () => {
     await expect(alice.mutation(api.tools.update, { toolId, name: "Drill", category: "Weapons", condition: "OK", description: "" })).rejects.toThrow(/INVALID_CATEGORY/);
   });
 });
+
+describe("availability", () => {
+  it("an overdue loan that was never returned keeps the tool busy until it is marked returned", async () => {
+    const { alice, bob, carol, toolId } = await setup();
+    const status = async () => (await carol.query(api.tools.listForMembers, {})).find((x) => x._id === toolId)!.availability;
+    expect(await status()).toBe("available");
+
+    const loanId = await bob.mutation(api.loans.request, { toolId, startDate: iso(START), endDate: iso(START + 2 * DAY) });
+    expect(await status()).toBe("available"); // pending is not on loan
+    await alice.mutation(api.loans.approve, { loanId });
+    expect(await status()).toBe("on_loan");
+
+    // Five days later the end date has passed but Bob still has the drill.
+    vi.setSystemTime(START + 5 * DAY);
+    expect(await status()).toBe("on_loan");
+    const detail = await carol.query(api.tools.detail, { toolId });
+    expect(detail!.booked).toEqual([{ startDate: iso(START), endDate: "9999-12-31", untilReturned: true }]);
+    await expect(
+      carol.mutation(api.loans.request, { toolId, startDate: iso(START + 5 * DAY), endDate: iso(START + 6 * DAY) }),
+    ).rejects.toThrow(/DATES_UNAVAILABLE/);
+
+    await alice.mutation(api.loans.markReturned, { loanId });
+    expect(await status()).toBe("available");
+    expect((await carol.query(api.tools.detail, { toolId }))!.booked).toEqual([]);
+    await carol.mutation(api.loans.request, { toolId, startDate: iso(START + 5 * DAY), endDate: iso(START + 6 * DAY) });
+  });
+
+  it("a request made before the loan went overdue cannot be approved while the tool is still out", async () => {
+    const { alice, bob, carol, toolId } = await setup();
+    const bobLoan = await bob.mutation(api.loans.request, { toolId, startDate: iso(START), endDate: iso(START + DAY) });
+    await alice.mutation(api.loans.approve, { loanId: bobLoan });
+    const carolLoan = await carol.mutation(api.loans.request, { toolId, startDate: iso(START + 3 * DAY), endDate: iso(START + 4 * DAY) });
+
+    vi.setSystemTime(START + 3 * DAY);
+    await expect(alice.mutation(api.loans.approve, { loanId: carolLoan })).rejects.toThrow(/DATES_UNAVAILABLE/);
+    await alice.mutation(api.loans.markReturned, { loanId: bobLoan });
+    await alice.mutation(api.loans.approve, { loanId: carolLoan });
+  });
+});
